@@ -606,3 +606,132 @@ async function pSettings() {
   view().querySelectorAll('[data-du]').forEach((b) => (b.onclick = guard(async () => { if (confirmDo('Remove this user?')) { await api('/users/' + b.dataset.du, { method: 'DELETE' }); render(); } })));
 }
 
+/* =============================================================
+   TASKS + POINTS
+   ============================================================= */
+const TSTATUS = { todo: 'To do', in_progress: 'In progress', submitted: 'Waiting for approval', approved: 'Finished' };
+const PRIO = { low: 'Low', normal: 'Normal', high: 'High' };
+const OUTCOME = { early: 'Early', ontime: 'On time', late: 'Late' };
+const toLocalInput = (iso) => (iso ? new Date(new Date(iso).getTime() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16) : '');
+const fdt = (iso) => (iso ? new Date(iso).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true }) : 'No deadline');
+const span = (ms) => { const a = Math.abs(ms), d = Math.floor(a / 864e5), h = Math.floor(a % 864e5 / 36e5), m = Math.floor(a % 36e5 / 6e4); return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`; };
+function dueText(t) {
+  if (!t.deadline || t.status === 'approved' || t.status === 'submitted') return '';
+  const ms = Date.parse(t.deadline) - Date.now();
+  return ms < 0 ? `<span class="down">${span(ms)} overdue</span>` : `<span class="${ms < 864e5 ? 'warn' : 'muted'}">due in ${span(ms)}</span>`;
+}
+// same rule as the server (the server decides the final points)
+function scoreTask(t, subIso) {
+  const base = +t.base_points || 0, dl = Date.parse(t.deadline), sub = Date.parse(subIso);
+  if (!dl) return { points: base, outcome: 'ontime', bonus: 0, penalty: 0, days_late: 0 };
+  if (sub <= dl) {
+    const start = Date.parse(t.created_at) || sub, frac = Math.min(1, (dl - sub) / Math.max(dl - start, 1)), bonus = Math.round(base * 0.5 * frac);
+    return { points: base + bonus, outcome: bonus > 0 ? 'early' : 'ontime', bonus, penalty: 0, days_late: 0 };
+  }
+  const days = Math.ceil((sub - dl) / 864e5), pen = Math.min(base, Math.ceil(base * 0.25 * days));
+  return { points: -pen, outcome: 'late', bonus: 0, penalty: pen, days_late: days };
+}
+const pts = (n) => `<b class="${n < 0 ? 'down' : 'up'}">${n > 0 ? '+' : ''}${n}</b>`;
+const RULES = `<b>How points work.</b> Admin sets the points for a task and a deadline.
+  Finish <b>early</b>: base points + up to 50% bonus (the earlier, the bigger). Finish <b>on time</b>: base points.
+  Finish <b>late</b>: minus 25% of the base points for every day late (up to minus the full base).
+  Points are given only after admin approves.`;
+
+const TF = { who: 'all' };
+async function pTasks() {
+  const admin = ME.role === 'admin';
+  setActions(admin ? '<button class="btn brand" id="addT">+ Add task</button>' : '');
+  const [all, M] = await Promise.all([api('/tasks'), api('/team/members')]);
+  const T = admin && TF.who !== 'all' ? all.filter((t) => String(t.assignee_id) === TF.who) : all;
+  const now = Date.now(), open = T.filter((t) => ['todo', 'in_progress'].includes(t.status)), wait = T.filter((t) => t.status === 'submitted');
+  const over = open.filter((t) => t.deadline && Date.parse(t.deadline) < now), done = T.filter((t) => t.status === 'approved');
+  const card = (t) => `<div class="kc task ${t.priority === 'high' ? 'hi' : ''}" data-id="${t.id}">
+    <b>${esc(t.title)}</b><br>${admin ? `<span class="muted">${esc(t.assignee || '')}</span> · ` : ''}<span class="muted">${t.base_points} pts</span>
+    ${t.status === 'approved' ? `<br>${pts(t.awarded_points)} pts <span class="muted">· ${OUTCOME[t.outcome] || ''}</span>` : `<br>${t.deadline ? fdt(t.deadline) + ' · ' + dueText(t) : '<span class="muted">No deadline</span>'}`}
+    ${t.status === 'in_progress' && t.admin_note ? `<br><span class="down">Sent back: ${esc(t.admin_note)}</span>` : ''}</div>`;
+  const col = (k, list) => `<div class="col"><h4>${TSTATUS[k]} (${list.length})</h4>${list.map(card).join('') || '<div class="muted" style="font-size:12px">Nothing here</div>'}</div>`;
+  view().innerHTML = `
+  <div class="kpis">${kpi('Open tasks', open.length, '')}${kpi('Waiting for approval', wait.length, admin ? 'needs your review' : 'sent to admin')}${kpi('Overdue', over.length, over.length ? '<span class="down">late points will be cut</span>' : 'all on track')}${kpi('Finished', done.length, '')}</div>
+  ${admin && wait.length ? `<div class="card" style="margin-bottom:16px;border-color:var(--crimson)"><h3>Waiting for your approval</h3><div class="sub">Open a task to approve it and give points, or send it back.</div>
+    ${wait.map((t) => { const s = scoreTask(t, t.submitted_at); return `<div class="kc task" data-id="${t.id}" style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><span><b>${esc(t.title)}</b> <span class="muted">by ${esc(t.assignee)} · sent ${fdt(t.submitted_at)}</span></span><span>${tag(s.outcome === 'late' ? 'returned' : 'delivered', OUTCOME[s.outcome])} would get ${pts(s.points)} pts</span></div>`; }).join('')}</div>` : ''}
+  ${admin ? `<div class="bar"><select id="tw"><option value="all">Everyone</option>${M.map((m) => `<option value="${m.id}" ${TF.who == m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></div>` : ''}
+  <div class="kan">${col('todo', T.filter((t) => t.status === 'todo'))}${col('in_progress', T.filter((t) => t.status === 'in_progress'))}${col('submitted', wait)}${col('approved', done.slice(0, 10))}</div>
+  <p class="hint">${RULES}</p>`;
+  const aT = $('#addT'); if (aT) aT.onclick = () => taskForm(null, M);
+  const tw = $('#tw'); if (tw) tw.onchange = (e) => { TF.who = e.target.value; render(); };
+  view().querySelectorAll('.task').forEach((c) => (c.onclick = () => taskDrawer(all.find((x) => x.id == c.dataset.id), M)));
+}
+function taskFields(M) {
+  return [
+    { k: 'title', label: 'Task *', full: 1, req: 1 }, { k: 'description', label: 'Details', t: 'textarea', full: 1 },
+    { k: 'assignee_id', label: 'Give to', t: 'select', opts: M.map((m) => [m.id, m.name]) },
+    { k: 'deadline', label: 'Deadline', t: 'datetime-local' },
+    { k: 'base_points', label: 'Points for this task', t: 'number', def: 10 }, { k: 'priority', label: 'Priority', t: 'select', opts: PRIO, def: 'normal' },
+  ];
+}
+const readTask = (el, F) => { const b = readForm(el, F); b.deadline = b.deadline ? new Date(b.deadline).toISOString() : null; return b; };
+function taskForm(t, M) {
+  const F = taskFields(M), d = t ? { ...t, deadline: toLocalInput(t.deadline) } : { deadline: toLocalInput(new Date(Date.now() + 2 * 864e5).toISOString()) };
+  drawer(t ? 'Edit task' : 'Add task', formHTML(F, d), { saveLabel: t ? 'Save task' : 'Give task', onSave: async (el, close) => {
+    const b = readTask(el, F); if (!b.title) throw new Error('Write the task first');
+    await api(t ? '/tasks/' + t.id : '/tasks', { method: t ? 'PUT' : 'POST', body: b }); close(); toast(t ? 'Task saved' : 'Task given'); render();
+  } });
+}
+function taskDrawer(t, M) {
+  const admin = ME.role === 'admin', mine = t.assignee_id === ME.id;
+  let body = `<p style="margin-top:0"><b style="font:600 17px var(--sans)">${esc(t.title)}</b><br>${t.description ? esc(t.description).replace(/\n/g, '<br>') + '<br>' : ''}
+    <span class="muted">For</span> ${esc(t.assignee || '')} · <span class="muted">Deadline</span> ${fdt(t.deadline)} ${dueText(t)} · <span class="muted">Points</span> ${t.base_points} · ${tag(t.status === 'approved' ? 'delivered' : t.status === 'submitted' ? 'confirmed' : 'pending', TSTATUS[t.status])}</p>`;
+  let extra = '', bind = () => {};
+  if (t.admin_note && t.status !== 'approved') body += `<p class="down">Admin note: ${esc(t.admin_note)}</p>`;
+  if (t.status === 'approved') body += `<div class="total"><span>Result <b>${OUTCOME[t.outcome]}</b>${t.outcome === 'late' ? ` (${t.days_late} day${t.days_late > 1 ? 's' : ''} late)` : ''}</span><span>Points ${pts(t.awarded_points)}</span><span class="muted">Approved ${fdt(t.approved_at)}</span></div>${t.admin_note ? `<p class="muted">Admin note: ${esc(t.admin_note)}</p>` : ''}`;
+  if (t.submitted_at && t.status !== 'todo') body += `<p class="muted">Marked done ${fdt(t.submitted_at)}${t.submit_note ? ' · note: ' + esc(t.submit_note) : ''}</p>`;
+  if (t.status === 'submitted' && admin) {
+    const s = scoreTask(t, t.submitted_at);
+    body += `<div class="sect">Review</div><div class="total"><span>Result <b>${OUTCOME[s.outcome]}</b>${s.outcome === 'late' ? ` (${s.days_late} day late)` : ''}</span><span>Suggested points ${pts(s.points)}</span></div>
+      <div class="form" style="margin-top:12px"><label>Points to give (change if you want)<input type="number" id="pp" value="${s.points}"></label><label class="full">Note to ${esc(t.assignee)}<textarea id="an" placeholder="Good work / what to fix"></textarea></label></div>`;
+    extra = '<button class="btn danger" data-rej type="button" style="margin-right:auto">Send back</button><button class="btn brand" data-app type="button">Approve and finish</button>';
+    bind = (el, close) => {
+      el.querySelector('[data-app]').onclick = guard(async () => { await api(`/tasks/${t.id}/approve`, { method: 'POST', body: { points: $('#pp').value, note: $('#an').value } }); close(); toast('Approved. Points given'); render(); });
+      el.querySelector('[data-rej]').onclick = guard(async () => { await api(`/tasks/${t.id}/reject`, { method: 'POST', body: { note: $('#an').value } }); close(); toast('Sent back'); render(); });
+    };
+  } else if (['todo', 'in_progress'].includes(t.status) && (mine || admin)) {
+    body += `<div class="form" style="margin-top:8px"><label class="full">Note for admin (optional)<textarea id="sn" placeholder="What you did, links, etc."></textarea></label></div>`;
+    extra = (t.status === 'todo' ? '<button class="btn ghost" data-st type="button">Start</button>' : '') + '<button class="btn brand" data-sub type="button">Mark as done</button>';
+    bind = (el, close) => {
+      const st = el.querySelector('[data-st]'); if (st) st.onclick = guard(async () => { await api(`/tasks/${t.id}/start`, { method: 'POST' }); close(); toast('Task started'); render(); });
+      el.querySelector('[data-sub]').onclick = guard(async () => { await api(`/tasks/${t.id}/submit`, { method: 'POST', body: { note: $('#sn').value } }); close(); toast('Sent to admin for approval'); render(); });
+    };
+  }
+  if (admin) {
+    const F = taskFields(M);
+    body += `<div class="sect" style="margin-top:22px">Edit task</div>${formHTML(F, { ...t, deadline: toLocalInput(t.deadline) })}`;
+    extra += '<button class="btn danger" data-del type="button">Delete</button>';
+  }
+  const dr = drawer(t.code || 'Task', body, {
+    save: admin, saveLabel: 'Save changes', extra,
+    onSave: async (el, close) => { const b = readTask(el, taskFields(M)); await api('/tasks/' + t.id, { method: 'PUT', body: b }); close(); toast('Task saved'); render(); },
+  });
+  bind(dr.el, dr.close);
+  const del = dr.el.querySelector('[data-del]'); if (del) del.onclick = guard(async () => { if (confirmDo('Delete this task?')) { await api('/tasks/' + t.id, { method: 'DELETE' }); dr.close(); render(); } });
+}
+
+/* ---------- leaderboard ---------- */
+async function pLeaderboard() {
+  const { members, events } = await api('/team/leaderboard');
+  const ms = [...members].sort((a, b) => b.points - a.points || b.approved - a.approved);
+  const topP = ms[0];
+  view().innerHTML = `
+  <div class="kpis">${kpi('Top scorer', topP && topP.approved ? esc(topP.name) : '-', topP && topP.approved ? topP.points + ' points' : 'no approved tasks yet')}${kpi('Tasks finished', sum(ms, (m) => m.approved), '')}${kpi('On time or early', sum(ms, (m) => m.early + m.ontime), '')}${kpi('Late', sum(ms, (m) => m.late), '')}</div>
+  <div class="grid">${cc('l1', 'Points by member', 'Total after approval')}${cc('l2', 'Early, on time and late', 'Finished tasks')}${cc('l3', 'Points over time', 'Running total')}</div>
+  <div class="tw"><table><thead><tr><th>Rank</th><th>Name</th><th class="num">Points</th><th class="num">Finished</th><th class="num">Early</th><th class="num">On time</th><th class="num">Late</th><th class="num">Open</th><th class="num">Waiting</th><th class="num">Overdue</th></tr></thead><tbody>
+  ${ms.map((m, i) => `<tr><td>${i + 1}</td><td><b>${esc(m.name)}</b>${m.id === ME.id ? ' <span class="muted">(you)</span>' : ''}</td><td class="num">${pts(m.points)}</td><td class="num">${m.approved}</td><td class="num">${m.early}</td><td class="num">${m.ontime}</td><td class="num">${m.late}</td><td class="num">${m.open}</td><td class="num">${m.waiting}</td><td class="num">${m.overdue ? `<span class="down">${m.overdue}</span>` : 0}</td></tr>`).join('') || '<tr><td colspan="10" class="empty">No team members yet.</td></tr>'}</tbody></table></div>
+  <div class="card" style="margin-top:16px"><h3>Recent points</h3><div class="sub">Latest approved tasks</div>
+   ${events.slice(0, 12).map((e) => `<div style="display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid var(--line)"><span><b>${esc(e.name)}</b> <span class="muted">${esc(e.title)}</span></span><span>${tag(e.outcome === 'late' ? 'returned' : 'delivered', OUTCOME[e.outcome])} ${pts(e.points)}</span></div>`).join('') || '<div class="muted">Points will show here after you approve a task.</div>'}</div>
+  <p class="hint">${RULES}</p>`;
+  mk('l1', 'bar', ms.map((m) => m.name), [{ label: 'Points', data: ms.map((m) => m.points) }], { h: 1 });
+  mk('l2', 'bar', ms.map((m) => m.name), [{ label: 'Early', data: ms.map((m) => m.early), backgroundColor: '#4f8a67' }, { label: 'On time', data: ms.map((m) => m.ontime), backgroundColor: '#e0b45c' }, { label: 'Late', data: ms.map((m) => m.late), backgroundColor: '#8a1c20' }], { stack: 1 });
+  const ev = [...events].sort((a, b) => (a.approved_at < b.approved_at ? -1 : 1)), days = [...new Set(ev.map((e) => e.approved_at.slice(0, 10)))];
+  const run = {}; const series = ms.map((m) => { let tot = 0; return { label: m.name, data: days.map((d) => { tot += sum(ev.filter((e) => e.user_id === m.id && e.approved_at.slice(0, 10) === d), (e) => e.points); return tot; }) }; });
+  mk('l3', 'line', days.map(fdate), series.map((s) => ({ ...s, spanGaps: true })));
+}
+
