@@ -771,3 +771,34 @@ function savingForm(s) {
   } });
 }
 
+/* =============================================================
+   SHELL
+   ============================================================= */
+const PAGES = { dashboard: pDashboard, orders: pOrders, designs: pDesigns, affiliates: pAffiliates, production: pProduction, payouts: pPayouts, savings: pSavings, tasks: pTasks, leaderboard: pLeaderboard, targets: pTargets, settings: pSettings };
+const allowed = (k) => !!PAGES[k] && navFor().some((n) => n[0] === k);
+async function render() {
+  $('#nav').innerHTML = navFor().map(([k, v]) => `<a data-k="${k}" class="${k === current ? 'on' : ''}">${v}</a>`).join('');
+  $('#nav').querySelectorAll('a').forEach((a) => (a.onclick = () => go(a.dataset.k)));
+  $('#title').textContent = NAV.find((n) => n[0] === current)[1];
+  setActions('');
+  try { await PAGES[current](); } catch (e) { if (e.message !== 'Please log in') view().innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+function go(k) { current = k; location.hash = k; $('#side').classList.remove('open'); render(); scrollTo(0, 0); }
+function showLogin() { $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); ME = null; }
+async function boot() {
+  try { ME = await api('/me'); } catch { return showLogin(); }
+  $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
+  $('#who').textContent = ME.name + ' · ' + ME.role;
+  const h = location.hash.slice(1); current = allowed(h) ? h : (ME.role === 'admin' ? 'dashboard' : 'tasks');
+  render();
+}
+$('#loginForm').onsubmit = async (e) => {
+  e.preventDefault();
+  try { await api('/login', { method: 'POST', body: { email: $('#lemail').value, password: $('#lpass').value } }); $('#lpass').value = ''; boot(); }
+  catch (err) { toast(err.message, true); }
+};
+$('#logout').onclick = async () => { await fetch('/api/logout', { method: 'POST' }); showLogin(); };
+$('#menuBtn').onclick = () => $('#side').classList.toggle('open');
+window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (ME && allowed(h) && h !== current) { current = h; render(); } });
+boot();
+
