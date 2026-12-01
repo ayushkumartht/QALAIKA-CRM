@@ -7,11 +7,8 @@ const store = require('./storage');
 
 const app = express();
 
-// On Netlify the function path is prefixed; strip it so routes match.
-const FN_PREFIX = '/.netlify/functions/api';
-app.use((req, res, next) => { if (req.url.startsWith(FN_PREFIX)) req.url = req.url.slice(FN_PREFIX.length) || '/'; next(); });
 app.disable('x-powered-by');
-// Security headers (Netlify adds the same ones for static files, see netlify.toml)
+// Security headers (Vercel adds the same ones for static files, see vercel.json)
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://*.cdninstagram.com https://*.fbcdn.net; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('X-Frame-Options', 'DENY');
@@ -103,14 +100,14 @@ const cookieOf = (req, name) => {
 const secureFlag = (req) => (req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '');
 const setSession = (req, res, u) => res.setHeader('Set-Cookie', `qs=${makeToken(u)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${60 * 60 * 24 * 7}${secureFlag(req)}`);
 // Brute-force protection: 5 wrong passwords lock that email + device for 15 minutes.
-// The IP comes from Netlify's own header or the socket (never from X-Forwarded-For, which anyone can fake).
+// The IP comes from Vercel's own header or the socket (never from X-Forwarded-For, which anyone can fake).
 const attempts = new Map();
 const DUMMY_HASH = hashPw('not-a-real-password');
 app.post('/api/login', wrap((req, res) => {
   const { email, password } = req.body || {};
   const mail = String(email || '').toLowerCase().trim().slice(0, 200);
   if (attempts.size > 5000) attempts.clear();
-  const key = (req.headers['x-nf-client-connection-ip'] || (req.socket && req.socket.remoteAddress) || '') + '|' + mail;
+  const key = (req.headers['x-vercel-forwarded-for'] || (req.socket && req.socket.remoteAddress) || '') + '|' + mail;
   const a = attempts.get(key);
   if (a && a.until > Date.now()) return bad(res, 'Too many wrong attempts. Try again in 15 minutes.', 429);
   const u = q.get('SELECT * FROM users WHERE email = ?', mail);
@@ -153,7 +150,7 @@ const adminOnly = (req, res, next) => (req.user.role === 'admin' ? next() : bad(
 insta.adminRoutes(app);
 app.get('/api/me', (req, res) => ok(res, { ...req.user, must_change: !!req.user.must_change }));
 
-/* ---------- uploads (images are kept in storage: local folder or Netlify Blobs) ---------- */
+/* ---------- uploads (images are kept in storage: local folder or Vercel Blob) ---------- */
 const MIME = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif' };
 const EXT = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif', 'image/avif': '.avif' };
 // check the file's first bytes really are an image (the browser-sent type can be faked)

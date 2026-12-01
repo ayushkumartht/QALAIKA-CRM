@@ -1,5 +1,5 @@
-// SQLite (sql.js, pure WASM so it runs on Netlify too). The database lives in memory and
-// is saved to storage (file locally, Netlify Blobs online) after every change.
+// SQLite (sql.js, pure WASM so it runs on Vercel too). The database lives in memory and
+// is saved to storage (file locally, Upstash Redis on Vercel) after every change.
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -87,9 +87,11 @@ CREATE INDEX IF NOT EXISTS ix_orders_design ON orders(design_id);
 const MIGRATIONS = [
   'ALTER TABLE affiliates ADD COLUMN commission_flat REAL DEFAULT 200',
   'ALTER TABLE orders ADD COLUMN commission_flat REAL DEFAULT 0',
+  'ALTER TABLE ig_contacts ADD COLUMN needs_human INTEGER DEFAULT 0',
+  'ALTER TABLE ig_contacts ADD COLUMN handoff_reason TEXT',
 ];
 
-// where function bundles keep included files (Netlify copies them relative to the project root)
+// where the function bundle keeps included files (Vercel copies them relative to the project root)
 const ROOT = process.env.LAMBDA_TASK_ROOT || path.join(__dirname, '..');
 const firstExisting = (list) => list.find((f) => fs.existsSync(f)) || null;
 
@@ -125,7 +127,7 @@ async function openFresh() {
 // Call before handling a request: loads the database, or reloads it if another instance saved a newer copy.
 async function ensure() {
   if (db) {
-    if (store.kind === 'netlify') { const v = await store.version(); if (v && v !== version) { db.close(); db = null; } }
+    if (store.kind === 'vercel') { const v = await store.version(); if (v && v !== version) { db.close(); db = null; } }
     if (db) return;
   }
   if (!opening) opening = openFresh().finally(() => { opening = null; });
@@ -164,7 +166,7 @@ function getSettings() {
   return out;
 }
 
-// Secret used to sign login cookies. Best: set SESSION_SECRET in Netlify (Site settings > Environment variables).
+// Secret used to sign login cookies. Best: set SESSION_SECRET in Vercel (Project settings > Environment Variables).
 // Otherwise a random one is created once per deployment and kept in the live database (never in the repo).
 function sessionSecret() {
   if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 32) return process.env.SESSION_SECRET;
