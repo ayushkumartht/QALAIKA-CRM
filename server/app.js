@@ -12,7 +12,7 @@ const FN_PREFIX = '/.netlify/functions/api';
 app.use((req, res, next) => { if (req.url.startsWith(FN_PREFIX)) req.url = req.url.slice(FN_PREFIX.length) || '/'; next(); });
 app.disable('x-powered-by');
 // Security headers (Netlify adds the same ones for static files, see netlify.toml)
-const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://*.cdninstagram.com https://*.fbcdn.net; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -29,7 +29,7 @@ app.use('/api', (req, res, next) => {
   if (origin && host) { try { if (new URL(origin).host !== host) return res.status(403).json({ error: 'Cross-site request blocked' }); } catch (e) { return res.status(403).json({ error: 'Bad origin' }); } }
   next();
 });
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '1mb', verify: (req, res, buf) => { req.rawBody = buf; } })); // raw body kept for webhook signatures
 
 // Load the database before each request; save it before answering if the request changed anything.
 app.use(async (req, res, next) => {
@@ -124,6 +124,9 @@ app.post('/api/login', wrap((req, res) => {
   setSession(req, res, u);
   ok(res, { name: u.name, email: u.email, role: u.role, must_change: !!u.must_change });
 }));
+// Instagram Studio (webhook is public and checks Instagram's signature; everything else is admin-only)
+const insta = require('./instagram')({ q, ok, bad, wrap, userError, text, adminOnly: (req, res, next) => (req.user && req.user.role === 'admin' ? next() : bad(res, 'Admin only', 403)) });
+insta.publicRoutes(app);
 app.post('/api/logout', (req, res) => {
   res.setHeader('Set-Cookie', `qs=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0${secureFlag(req)}`);
   ok(res, { ok: true });
@@ -147,6 +150,7 @@ app.use('/api', (req, res, next) => {
   bad(res, 'Not allowed for your role', 403);
 });
 const adminOnly = (req, res, next) => (req.user.role === 'admin' ? next() : bad(res, 'Admin only', 403));
+insta.adminRoutes(app);
 app.get('/api/me', (req, res) => ok(res, { ...req.user, must_change: !!req.user.must_change }));
 
 /* ---------- uploads (images are kept in storage: local folder or Netlify Blobs) ---------- */
@@ -671,3 +675,4 @@ app.use((err, req, res, next) => {
 });
 
 module.exports = app;
+module.exports.insta = insta;
