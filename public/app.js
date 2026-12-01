@@ -590,20 +590,43 @@ function drawTabs() {
 /* ---------- first login: choose your own password ---------- */
 function passwordGate() {
   return new Promise((resolve) => {
-    const el = document.createElement('div'); el.className = 'gate';
-    el.innerHTML = `<form class="box"><div class="logo" style="font:600 40px var(--logo);color:var(--crimson)">Q.</div><h2>Set your own password</h2>
-      <div class="hint">For safety, choose a new password before you continue. Use 8+ characters with letters and numbers.</div>
-      <input type="password" id="g0" placeholder="Current (temporary) password" autocomplete="current-password" required>
-      <input type="password" id="g1" placeholder="New password" autocomplete="new-password" required>
-      <input type="password" id="g2" placeholder="Repeat new password" autocomplete="new-password" required>
-      <button class="btn brand" type="submit">Save password</button><a id="gout" class="hint" style="cursor:pointer;text-align:center">Sign out</a></form>`;
+    const el = document.createElement('div'); el.className = 'gate motif';
+    const name = String(ME.email || '').split('@')[0].toLowerCase();
+    el.innerHTML = `<form class="box gate-card" novalidate>
+      <div class="gate-q">Q<i></i></div><h2>Set your own password</h2>
+      <div class="hint">Welcome, ${esc(ME.name || '')}. Choose a password only you know. You will use it every time you sign in.</div>
+      <label class="pw"><span>Temporary password (the one you just used)</span><input type="password" id="g0" autocomplete="current-password"></label>
+      <label class="pw"><span>New password</span><div class="pwrow"><input type="password" id="g1" autocomplete="new-password"><button type="button" class="eye" data-eye="g1">Show</button></div></label>
+      <label class="pw"><span>Type the new password again</span><div class="pwrow"><input type="password" id="g2" autocomplete="new-password"><button type="button" class="eye" data-eye="g2">Show</button></div></label>
+      <ul class="checks" id="gchk"></ul>
+      <div class="gerr" id="gerr" role="alert"></div>
+      <button class="btn brand" type="submit" id="gsave" disabled>Save password</button>
+      <a id="gout" class="hint" style="cursor:pointer;text-align:center">Sign out</a></form>`;
     document.body.appendChild(el);
+    const v = (i) => el.querySelector('#' + i).value, err = el.querySelector('#gerr');
+    const rules = () => {
+      const a = v('g0'), b = v('g1'), c = v('g2');
+      return [
+        ['At least 8 characters', b.length >= 8],
+        ['Has letters and numbers', /[A-Za-z]/.test(b) && /[0-9]/.test(b)],
+        ['Does not contain "qalaika" or your name', !!b && !/qalaika/i.test(b) && !(name && b.toLowerCase().includes(name))],
+        ['Different from the temporary password', !!b && b !== a],
+        ['Both new passwords match', !!c && b === c],
+      ];
+    };
+    const check = () => {
+      const r = rules();
+      el.querySelector('#gchk').innerHTML = r.map(([t, okk]) => `<li class="${okk ? 'ok' : ''}">${okk ? '✓' : '○'} ${t}</li>`).join('');
+      el.querySelector('#gsave').disabled = !v('g0') || !r.every((x) => x[1]);
+      err.textContent = '';
+    };
+    el.querySelectorAll('input').forEach((i) => i.addEventListener('input', check)); check();
+    el.querySelectorAll('[data-eye]').forEach((b) => (b.onclick = () => { const i = el.querySelector('#' + b.dataset.eye), show = i.type === 'password'; i.type = show ? 'text' : 'password'; b.textContent = show ? 'Hide' : 'Show'; }));
     el.querySelector('form').onsubmit = async (e) => {
       e.preventDefault();
-      const [a, b, c] = ['g0', 'g1', 'g2'].map((i) => el.querySelector('#' + i).value);
-      if (b !== c) return toast('The two new passwords do not match', true);
-      try { await api('/password', { method: 'POST', body: { current: a, next: b } }); el.remove(); toast('Password saved'); resolve(); }
-      catch (err) { toast(err.message, true); }
+      const btn = el.querySelector('#gsave'); btn.disabled = true; btn.textContent = 'Saving…';
+      try { await api('/password', { method: 'POST', body: { current: v('g0'), next: v('g1') } }); el.remove(); toast('Password saved. Welcome!'); resolve(); }
+      catch (x) { err.textContent = x.message === 'Current password is wrong' ? 'The temporary password is wrong. Use the one you just signed in with.' : x.message; btn.textContent = 'Save password'; check(); err.textContent = x.message === 'Current password is wrong' ? 'The temporary password is wrong. Use the one you just signed in with.' : x.message; }
     };
     el.querySelector('#gout').onclick = async () => { await fetch('/api/logout', { method: 'POST' }); location.reload(); };
   });
