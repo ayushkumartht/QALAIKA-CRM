@@ -154,7 +154,7 @@ td.num,th.num{text-align:right}
 .tl li{display:flex;gap:10px;align-items:center;font-size:13px}
 .tl li:before{content:'';width:8px;height:8px;border-radius:50%;background:var(--crimson)}
 
-#toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(10px);background:var(--ink);color:#fff;padding:11px 18px;border-radius:12px;z-index:60;opacity:0;pointer-events:none;transition:.25s}
+#toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(10px);background:var(--ink);color:#fff;padding:11px 18px;border-radius:12px;z-index:200;opacity:0;pointer-events:none;transition:.25s}
 #toast.show{opacity:1;transform:translateX(-50%)}
 #toast.err{background:var(--bad)}
 
@@ -291,3 +291,30 @@ td.num,th.num{text-align:right}
   .bub{max-width:85%}
 }
 .step .temp code{font-size:14px;word-break:break-all;letter-spacing:0}
+/* cultural background art: hand block-print tile + lotus mandalas (public/img/motif.svg, mandala.svg) */
+.motif{background-color:var(--cream);background-image:url(/img/motif.svg);background-size:140px;overflow:hidden}
+.motif:before,.motif:after{content:'';position:absolute;width:min(70vw,640px);aspect-ratio:1;background:url(/img/mandala.svg) center/contain no-repeat;pointer-events:none}
+.motif:before{top:-22%;right:-16%;animation:spin 240s linear infinite}
+.motif:after{bottom:-26%;left:-18%;animation:spin 300s linear infinite reverse}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.motif:before,.motif:after{animation:none}}
+.gate{overflow:auto}
+.gate-card{position:relative;z-index:1;background:#fffdf9ee;backdrop-filter:blur(6px);border:1px solid var(--line);border-radius:20px;padding:30px 28px;box-shadow:0 24px 60px #8a1c201f;max-width:420px}
+.gate-card:before{content:'';position:absolute;left:18px;right:18px;top:0;height:3px;border-radius:0 0 4px 4px;background:repeating-linear-gradient(90deg,var(--crimson) 0 10px,transparent 10px 16px)}
+.gate-q{font:600 44px/1 var(--logo);color:var(--crimson)}
+.gate-q i{display:inline-block;width:.15em;height:.15em;border-radius:50%;background:var(--crimson);margin-left:.04em}
+.pw{display:grid;gap:5px;font-size:12px;color:var(--muted);font-weight:500}
+.pwrow{position:relative}
+.pwrow input{padding-right:64px}
+.eye{position:absolute;right:6px;top:50%;transform:translateY(-50%);border:0;background:transparent;color:var(--crimson);font:500 12px var(--sans);cursor:pointer;padding:6px 8px}
+.checks{list-style:none;margin:2px 0 0;padding:0;display:grid;gap:3px;font-size:12px;color:var(--muted)}
+.checks li.ok{color:var(--good)}
+.gerr{color:var(--bad);font-size:13px;font-weight:500;min-height:0}
+.gerr:empty{display:none}
+.btn:disabled{opacity:.45;cursor:not-allowed;transform:none;box-shadow:none}
+.login-pane.motif{position:relative}
+.login-pane.motif .login-card{position:relative;z-index:1;background:#fffdf9ee;backdrop-filter:blur(6px);border:1px solid var(--line);border-radius:20px;padding:30px 28px;box-shadow:0 24px 60px #8a1c201f}
+.login-pane.motif:before,.login-pane.motif:after{width:min(42vw,440px)}
+.login-pane.motif:before{top:-14%;right:-20%}
+.login-pane.motif:after{bottom:-18%;left:-22%}
+@media(max-width:900px){.motif:before,.motif:after{width:90vw}.gate-card{padding:24px 20px}}
