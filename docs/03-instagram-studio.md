@@ -1,0 +1,95 @@
+# 3. Instagram Studio
+
+A separate window (admin only) to see how the brand grows on Instagram, read and answer DMs, and run automatic replies. Open it from the CRM menu: **Instagram ↗**.
+
+It uses Meta's official **Instagram API with Instagram Login** (version v27.0). Your Instagram password is never shared with the CRM.
+
+## What you get
+
+| Tab | What it shows |
+|---|---|
+| **Growth** | Followers, reach, views, accounts engaged, interactions, engagement rate, link taps, new follows and unfollows (last 28 days). Graphs: followers over time (saved daily by the CRM), daily reach, what people do, top posts by reach. Also DM automation numbers for 30 days. |
+| **Posts** | Latest 12 posts and reels with reach, views, likes, comments, shares, saves and engagement %. Sort by newest, reach, interactions or views. |
+| **Inbox** | All DMs and comments in one list. Reply from here. Shows how long you can still reply. |
+| **Automations** | Auto-reply rules, on/off switch, templates and a test box. |
+| **Setup** | Step-by-step connection guide with copy buttons. |
+
+Data refreshes by itself every 6 hours when you open Growth, and once a day in the background (this also keeps the Instagram login alive). **Sync now** refreshes straight away.
+
+## One-time setup
+
+### 1. Instagram account
+Must be a **Business** or **Creator** account (Instagram app → Settings → Account type). Some numbers need **100+ followers**.
+
+### 2. Create the Meta app
+1. Go to [developers.facebook.com/apps](https://developers.facebook.com/apps) → **Create app** → *Other* → type *Business*.
+2. Add the **Instagram** product → **API setup with Instagram login**.
+3. In *App roles*, add the Qalaika Instagram as an **Instagram tester** and accept the invite in the Instagram app (Settings → Website permissions → Apps and websites → Tester invites).
+
+### 3. Add keys in Netlify
+Netlify → Site configuration → Environment variables, then redeploy.
+
+| Name | Value |
+|---|---|
+| `IG_APP_ID` | Instagram app ID (from *API setup with Instagram login*) |
+| `IG_APP_SECRET` | Instagram app secret (same page) |
+| `IG_VERIFY_TOKEN` | Any long secret text you invent |
+| `PUBLIC_URL` | Optional. Your site address, e.g. `https://yoursite.netlify.app` |
+
+### 4. Paste two URLs into the Meta app
+Open **Instagram Studio → Setup**. It shows the exact URLs for your site:
+
+- **Redirect URL** `…/api/ig/callback` → under *Set up Instagram business login*.
+- **Webhook callback URL** `…/api/ig/webhook` → under *Configure webhooks*, with your `IG_VERIFY_TOKEN`. Click Verify and save, then subscribe to **messages** and **comments**.
+
+### 5. Connect
+Setup tab → **Connect Instagram** → approve on Instagram. You return to the Studio and the first sync runs.
+
+## Automations
+
+| Trigger | Fires when |
+|---|---|
+| **DM contains a keyword** | A DM contains one of your words (e.g. *price, kitna*). Choose "contains" or "exactly". |
+| **First DM from a new person** | A person messages for the first time (welcome message). |
+| **Any other DM** | Fallback if nothing else matched. |
+| **Comment → send DM** | Someone comments a keyword (e.g. *LINK*) on a post. Choose a single post or any post. Leave keywords empty to answer every comment on that post. |
+
+Order of checking: keyword rules → welcome (first DM only) → fallback.
+
+In a comment-DM, `{username}` is replaced by the commenter's name.
+
+**Built-in safety rules**
+
+- The same rule answers the same person **at most once every 6 hours**.
+- **One private reply per comment** (an Instagram rule).
+- The bot ignores your own messages and comments.
+- A message may be at most **1000 bytes**.
+- **Pause all** stops every automation at once. Nothing is lost.
+- The **Test** box shows which rule would answer a message, without sending anything.
+
+Templates included: price enquiry, shipping, welcome, and comment LINK → DM.
+
+## Limits you cannot change (Instagram's rules)
+
+- You can reply to a DM only within **24 hours of the person's last message**. After that, reply from the Instagram app.
+- A comment can get **one** private DM, within **7 days**.
+- Only messages received **after connecting** appear in the Inbox. Old chats are not imported.
+- Instagram data can be up to **48 hours behind**.
+- Follower and unfollow numbers need **100+ followers**.
+- While the Meta app is in **Development** mode, automatic replies work only for **app testers** (your own account and people you add). To answer everyone, set the app to **Live** and get **Advanced Access** for `instagram_business_manage_messages` and `instagram_business_manage_comments` through Meta App Review. This can take days.
+
+## Login and token
+
+The Instagram access token is stored **encrypted** (AES-256-GCM). The key comes from `IG_APP_SECRET`, which exists only in Netlify. The token lasts 60 days and renews itself automatically. If the app secret is changed, press **Disconnect** and connect again.
+
+## Reference (official Meta pages)
+
+- [Business Login for Instagram](https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/business-login)
+- [Account insights](https://developers.facebook.com/documentation/instagram-platform/api-reference/instagram-user/insights)
+- [Media insights](https://developers.facebook.com/documentation/instagram-platform/reference/instagram-media/insights)
+- [Messaging API](https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/messaging-api)
+- [Private replies](https://developers.facebook.com/docs/instagram-platform/private-replies)
+- [Webhooks setup](https://developers.facebook.com/documentation/instagram-platform/webhooks/setup)
+- [Conversations API](https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/conversations-api)
+
+> **Status:** the whole flow was tested against a simulated Instagram API. It has not yet been run against a real Meta app, so Meta may need small adjustments the first time.
