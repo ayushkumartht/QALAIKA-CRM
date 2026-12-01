@@ -379,3 +379,63 @@ app.post('/api/password', wrap((req, res) => {
   ok(res, { ok: true });
 }));
 
+/* ---------- dashboard analytics ---------- */
+function rangeOrders(all, from, to, channel) {
+  return all.filter((o) => o.order_date >= from && o.order_date <= to && (channel === 'all' || o.channel === channel));
+}
+function kpis(list) {
+  const c = list.filter((o) => o.counted);
+  const rev = c.reduce((s, o) => s + o.revenue, 0), comm = c.reduce((s, o) => s + o.commission, 0);
+  const done = list.filter((o) => o.status === 'delivered' || o.status === 'returned');
+  return {
+    orders: c.length, units: c.reduce((s, o) => s + o.qty, 0), revenue: rev, net: rev - comm, commission: comm,
+    aov: c.length ? rev / c.length : 0, profit: c.reduce((s, o) => s + o.profit, 0),
+    returnRate: done.length ? list.filter((o) => o.status === 'returned').length / done.length : 0,
+  };
+}
+const sumBy = (arr, kf, vf) => { const m = {}; arr.forEach((x) => { const k = kf(x); if (k != null) m[k] = (m[k] || 0) + vf(x); }); return m; };
+const toList = (m, n) => Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, n).map(([label, value]) => ({ label, value }));
+
+app.get('/api/dashboard', wrap((req, res) => {
+  const days = req.query.days === 'all' ? 3650 : Math.max(1, +req.query.days || 90);
+  const channel = req.query.channel || 'all';
+  const group = ['day', 'week', 'month'].includes(req.query.group) ? req.query.group : 'week';
+  const all = loadOrders();
+  const iso = (offset) => new Date(Date.now() - offset * 864e5).toISOString().slice(0, 10);
+  const cur = rangeOrders(all, iso(days), iso(0), channel);
+  const prev = rangeOrders(all, iso(days * 2), iso(days + 1), channel);
+  const c = cur.filter((o) => o.counted);
+
+  const key = (d) => {
+    if (group === 'day') return d;
+    if (group === 'month') return d.slice(0, 7);
+    const dt = new Date(d + 'T00:00:00Z'); const day = (dt.getUTCDay() + 6) % 7; dt.setUTCDate(dt.getUTCDate() - day);
+    return dt.toISOString().slice(0, 10);
+  };
+  const series = sumBy(c, (o) => key(o.order_date), (o) => o.revenue);
+  const month = today().slice(0, 7);
+  const activeAff = new Set(all.filter((o) => o.affiliate_id && o.counted && o.order_date >= iso(30)).map((o) => o.affiliate_id)).size;
+  const monthTargets = q.all('SELECT * FROM targets ORDER BY month').slice(0, 6);
+  const actualByMonth = sumBy(all.filter((o) => o.counted), (o) => o.order_date.slice(0, 7), (o) => o.qty);
+
+  ok(res, {
+    kpis: kpis(cur), prev: kpis(prev),
+    extra: {
+      activeAffiliates: activeAff,
+      totalAffiliates: q.get('SELECT COUNT(*) n FROM affiliates').n,
+      designsLive: q.get(`SELECT COUNT(*) n FROM designs WHERE status='live'`).n,
+      designsInstagram: q.get('SELECT COUNT(*) n FROM designs WHERE on_instagram=1').n,
+      thisMonth: month,
+    },
+    revenueSeries: Object.entries(series).sort().map(([label, value]) => ({ label, value })),
+    channels: toList(sumBy(cur, (o) => o.channel, () => 1), 10),
+    topDesigns: toList(sumBy(c, (o) => o.design, (o) => o.qty), 6),
+    topAffiliates: toList(sumBy(c.filter((o) => o.affiliate), (o) => o.affiliate, (o) => o.revenue), 10),
+    cities: toList(sumBy(c, (o) => o.city || 'Unknown', () => 1), 8),
+    funnel: ['pending', 'confirmed', 'in_production', 'shipped', 'delivered'].map((s) => ({ label: s, value: cur.filter((o) => o.status === s).length })),
+    artforms: toList(sumBy(c, (o) => o.artform || 'Other', (o) => o.revenue), 8),
+    sizes: toList(sumBy(c, (o) => o.size, (o) => o.qty), 8),
+    targets: monthTargets.map((t) => ({ label: t.month, target: t.target_units, actual: actualByMonth[t.month] || 0 })),
+  });
+}));
+
