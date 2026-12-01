@@ -1,12 +1,39 @@
 /* ===== Qalaika CRM frontend (vanilla JS). Needs core.js loaded first. ===== */
 /* ---------- state ---------- */
 let ME = null, current = 'dashboard';
-const NAV = [['dashboard', 'Dashboard'], ['orders', 'Orders'], ['designs', 'Designs'], ['affiliates', 'Affiliates'], ['production', 'Production'], ['payouts', 'Payouts'], ['savings', 'Savings'], ['instagram', 'Instagram ↗'], ['tasks', 'Tasks'], ['leaderboard', 'Leaderboard'], ['targets', 'Targets'], ['settings', 'Settings']];
+const NAV = [['today', 'Today'], ['dashboard', 'Dashboard'], ['orders', 'Orders'], ['designs', 'Designs'], ['affiliates', 'Affiliates'], ['production', 'Production'], ['payouts', 'Payouts'], ['savings', 'Savings'], ['instagram', 'Instagram ↗'], ['tasks', 'Tasks'], ['leaderboard', 'Leaderboard'], ['targets', 'Targets'], ['settings', 'Settings']];
 const TEAM_PAGES = ['tasks', 'leaderboard', 'settings'];
 const navFor = () => (ME && ME.role === 'admin' ? NAV : NAV.filter((n) => TEAM_PAGES.includes(n[0])));
 const view = () => $('#view');
 const setActions = (h) => ($('#actions').innerHTML = h || '');
 
+/* =============================================================
+   TODAY (founder desk)
+   ============================================================= */
+const pl = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+async function pToday() {
+  const d = await api('/founder/today');
+  const hr = new Date().getHours(), greet = hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
+  const high = d.alerts.filter((a) => a.level === 'high').length;
+  const delta = d.yesterday.revenue ? ((d.today.revenue - d.yesterday.revenue) / d.yesterday.revenue * 100) : null;
+  const tg = d.target;
+  view().innerHTML = `
+  <p class="hello"><b>${greet}.</b> ${d.alerts.length ? (high ? `${high} thing${high > 1 ? 's need' : ' needs'} you now.` : `${d.alerts.length} thing${d.alerts.length > 1 ? 's' : ''} to look at.`) : 'Everything is on track. Nothing needs you.'}</p>
+  <div class="kpis">${kpi('Sales today', inr(d.today.revenue), `${d.today.orders} order${d.today.orders === 1 ? '' : 's'}${delta == null ? '' : ` · <span class="${delta >= 0 ? 'up' : 'down'}">${delta >= 0 ? '+' : ''}${delta.toFixed(0)}% vs yesterday</span>`}`)}${kpi('Last 7 days', inr(d.week.revenue), pl(d.week.orders, 'order'))}${kpi('This month', inr(d.month.revenue), pl(d.month.orders, 'order') + ' · ' + pl(d.month.units, 'piece'))}${kpi('Month profit', inr(d.month.profit), 'after making cost and commission')}${kpi('To ship', d.to_ship, d.pending ? d.pending + ' still pending' : 'nothing pending')}${kpi('Savings', inr(d.savings), 'balance')}</div>
+  <div class="todaycols">
+    <div class="card"><h3>Needs your attention</h3><div class="sub">Checked live from your orders, stock, tasks, payouts and Instagram.</div>
+      ${d.alerts.length ? `<div class="alerts">${d.alerts.map((a) => `<a class="alert ${a.level}" data-go="${a.page}"><i></i><span>${esc(a.text)}</span><em>${({ orders: 'Orders', designs: 'Designs', production: 'Production', tasks: 'Tasks', payouts: 'Payouts', instagram: 'Instagram', targets: 'Targets' })[a.page] || ''} →</em></a>`).join('')}</div>` : '<div class="empty" style="padding:24px 0">All clear 🎉</div>'}</div>
+    <div class="side">
+      <div class="card"><h3>Quick actions</h3><div class="quick"><button class="btn brand" id="qOrder">+ New order</button><button class="btn ghost" data-go="tasks" id="qTask">+ Give a task</button><button class="btn ghost" id="qSave">+ Add savings</button><button class="btn ghost" id="qIg">Instagram Studio ↗</button></div></div>
+      ${tg ? `<div class="card"><h3>Monthly target</h3><div class="sub">${tg.units} of ${tg.target} pieces (${tg.pct}%)</div><div class="meter" style="height:10px"><i style="width:${Math.min(100, tg.pct)}%"></i></div><div class="hint" style="margin-top:8px">Should be near ${tg.expected_by_today} by today.</div></div>` : ''}
+      ${d.month.top_design ? `<div class="card"><h3>Best seller this month</h3><div style="font:600 18px var(--sans)">${esc(d.month.top_design.name)}</div><div class="muted">${pl(d.month.top_design.units, 'piece')} sold</div></div>` : ''}
+    </div></div>
+  <div class="card" style="margin-top:16px"><h3>Latest orders</h3>${d.recent.length ? `<div class="tw" style="border:0;margin-top:8px"><table><tbody>${d.recent.map((o) => `<tr class="click" data-go="orders"><td><b>${o.code}</b></td><td>${fdate(o.order_date)}</td><td>${esc(o.customer)}</td><td>${esc(o.design)}</td><td class="num">${inr(o.revenue)}</td><td>${tag(o.status)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty" style="padding:20px 0">No orders yet.</div>'}</div>`;
+  view().querySelectorAll('[data-go]').forEach((el) => (el.onclick = () => go(el.dataset.go)));
+  $('#qOrder').onclick = () => { go('orders'); setTimeout(() => orderForm(), 500); };
+  $('#qSave').onclick = () => { go('savings'); setTimeout(() => savingForm(), 500); };
+  $('#qIg').onclick = () => go('instagram');
+}
 /* =============================================================
    DASHBOARD
    ============================================================= */
@@ -82,6 +109,42 @@ function drawOrders() {
     || '<tr><td colspan="12" class="empty">No orders match.</td></tr>';
   $('#ob').querySelectorAll('tr.click').forEach((tr) => (tr.onclick = guard(() => orderDetail(tr.dataset.id))));
 }
+/* ---------- WhatsApp messages and printable invoice (no extra service needed) ---------- */
+const firstName = (n) => String(n || 'there').split(' ')[0];
+function waTemplates(o) {
+  const hi = `Hi ${firstName(o.customer)}!`, item = `${o.design} (size ${o.size})${o.qty > 1 ? ' x ' + o.qty : ''}`, total = inr(o.revenue);
+  return [
+    { label: 'Confirm order', text: `${hi} Thank you for ordering from Qalaika 💛\nYour order ${o.code}: ${item}\nTotal: ${total}\nWe will update you when it ships.` },
+    { label: 'Ask for payment', text: `${hi} Your Qalaika order ${o.code} (${item}) is reserved for you. Total ${total}. Reply here and we will share the payment details so we can start packing it.` },
+    { label: 'Shipped', text: `${hi} Your Qalaika order ${o.code} has been shipped 🚚${o.tracking_no ? '\nTracking number: ' + o.tracking_no : ''}\nIt should reach you in 5-7 days.` },
+    { label: 'Ask for a photo', text: `${hi} Hope you love your ${o.design}! ✨ We would love to see it. Send us a photo or tag us on Instagram, and we will feature you. Thank you for wearing our story.` },
+  ];
+}
+const waLink = (o, text) => `https://wa.me/91${String(o.phone || '').replace(/\D/g, '').slice(-10)}?text=${encodeURIComponent(text)}`;
+function printInvoice(o) {
+  const html =`<!doctype html><html><head><meta charset="utf-8"><title>Invoice ${esc(o.code)}</title><style>
+    body{font:14px/1.5 Inter,Arial,sans-serif;color:#2b1416;margin:0;padding:40px;max-width:720px}
+    .h{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #8a1c20;padding-bottom:16px}
+    .q{font:600 44px/1 Georgia,serif;color:#8a1c20}.tg{font:italic 14px Georgia,serif;color:#6f5a56}
+    h1{font-size:20px;margin:0;text-align:right}.m{color:#6f5a56;font-size:13px;text-align:right}
+    table{width:100%;border-collapse:collapse;margin-top:22px}td,th{padding:10px 8px;border-bottom:1px solid #eadad6;text-align:left}th{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:#6f5a56}
+    .r{text-align:right}.t td{font-weight:700;font-size:16px;border-top:2px solid #2b1416;border-bottom:0}
+    .bill{margin-top:22px;display:flex;justify-content:space-between;gap:20px}.bill div{font-size:13px}.k{color:#6f5a56;font-size:11px;text-transform:uppercase;letter-spacing:.08em}
+    .f{margin-top:40px;color:#6f5a56;font-size:12px;border-top:1px solid #eadad6;padding-top:12px}@media print{body{padding:0}}</style></head><body>
+    <div class="h"><div><div class="q">Q.</div><div class="tg">every thread narrates a story</div></div><div><h1>Invoice</h1><div class="m">${esc(o.code)}<br>${new Date(o.order_date + 'T00:00:00').toLocaleDateString('en-IN', { day: '2-digit', month: 'long', year: 'numeric' })}</div></div></div>
+    <div class="bill"><div><div class="k">Billed to</div><b>${esc(o.customer)}</b><br>${esc(o.phone || '')}<br>${esc(o.city || '')}</div><div><div class="k">Payment</div>${esc(PAYMENT[o.payment] || o.payment)}<br><div class="k" style="margin-top:8px">Status</div>${esc(STATUS[o.status] || o.status)}</div></div>
+    <table><thead><tr><th>Item</th><th class="r">Qty</th><th class="r">Price</th><th class="r">Amount</th></tr></thead><tbody>
+    <tr><td>${esc(o.design)} (${esc(o.design_code || '')})<br><span style="color:#6f5a56;font-size:12px">Size ${esc(o.size)}</span></td><td class="r">${o.qty}</td><td class="r">${inr(o.price)}</td><td class="r">${inr(o.qty * o.price)}</td></tr>
+    ${o.discount ? `<tr><td colspan="2"></td><td class="r">Discount</td><td class="r">-${inr(o.discount)}</td></tr>` : ''}
+    <tr class="t"><td colspan="2"></td><td class="r">Total</td><td class="r">${inr(o.revenue)}</td></tr></tbody></table>
+    ${o.tracking_no ? `<p style="margin-top:18px"><span class="k">Tracking number</span><br>${esc(o.tracking_no)}</p>` : ''}
+    <div class="f">Thank you for choosing Qalaika. For any help, message us on Instagram or WhatsApp. This is an order invoice.</div></body></html>`;
+  const url = URL.createObjectURL(new Blob([html], { type: 'text/html' })), w = window.open(url, '_blank');
+  if (!w) return toast('Allow pop-ups to print the invoice', true);
+  w.addEventListener('load', () => setTimeout(() => w.print(), 300));
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
 async function orderDetail(id) {
   const o = await api('/orders/' + id);
   const F = [
@@ -95,6 +158,9 @@ async function orderDetail(id) {
     Price ${inr(o.price)} · Discount ${inr(o.discount)} · <b>Revenue ${inr(o.revenue)}</b><br>
     Channel ${CHANNEL[o.channel]}${o.affiliate ? ` · ${esc(o.affiliate)} gets ${inr(o.commission_flat)} per piece = ${inr(o.commission)}` : ''}<br>
     Net ${inr(o.net_revenue)} · Profit ${inr(o.profit)}</p>
+    <div class="wabox"><div class="sect" style="margin:0 0 8px">Message the customer on WhatsApp</div>
+      <div class="wabtns">${waTemplates(o).map((t, i) => `<a class="btn ghost sm" target="_blank" rel="noopener noreferrer" href="${waLink(o, t.text)}">${esc(t.label)}</a>`).join('')}<button class="btn ghost sm" type="button" id="invBtn">Print invoice</button></div>
+      <div class="hint" style="margin-top:6px">Opens WhatsApp with the message already written. You press send.</div></div>
     ${formHTML(F, o)}
     <div class="sect" style="margin-top:20px">History</div>
     <ul class="tl">${o.events.map((e) => `<li>${tag(e.status)} <span class="muted">${new Date(e.at.replace(' ', 'T') + 'Z').toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span></li>`).join('')}</ul>`,
@@ -102,6 +168,7 @@ async function orderDetail(id) {
       extra: ME.role === 'admin' ? '<button class="btn danger" data-d style="margin-right:auto" type="button">Delete</button>' : '',
       onSave: async (el, close) => { await api('/orders/' + id, { method: 'PUT', body: readForm(el, F) }); close(); toast('Order updated'); render(); },
     });
+  $('#invBtn').onclick = () => printInvoice(o);
   const del = $('[data-d]'); if (del) del.onclick = guard(async () => { if (confirmDo('Delete this order permanently?')) { await api('/orders/' + id, { method: 'DELETE' }); document.querySelector('.overlay').remove(); toast('Deleted'); render(); } });
 }
 async function orderForm() {
@@ -571,6 +638,7 @@ function savingForm(s) {
 
 /* ---------- mobile bottom tab bar ---------- */
 const TAB_ICONS = {
+  today: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
   dashboard: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
   orders: '<path d="M6 7h12l-1 13H7L6 7z"/><path d="M9 7a3 3 0 0 1 6 0"/>',
   designs: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 9"/>',
@@ -580,7 +648,7 @@ const TAB_ICONS = {
   more: '<circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/>',
 };
 function drawTabs() {
-  const keys = ME.role === 'admin' ? ['dashboard', 'orders', 'designs', 'tasks'] : ['tasks', 'leaderboard', 'settings'], lab = Object.fromEntries(NAV);
+  const keys = ME.role === 'admin' ? ['today', 'orders', 'designs', 'tasks'] : ['tasks', 'leaderboard', 'settings'], lab = Object.fromEntries(NAV);
   $('#tabbar').innerHTML = keys.map((k) => `<a data-k="${k}" class="${k === current ? 'on' : ''}"><svg viewBox="0 0 24 24">${TAB_ICONS[k]}</svg><span>${lab[k]}</span></a>`).join('')
     + `<a data-more><svg viewBox="0 0 24 24">${TAB_ICONS.more}</svg><span>More</span></a>`;
   $('#tabbar').querySelectorAll('a[data-k]').forEach((a) => (a.onclick = () => go(a.dataset.k)));
@@ -634,7 +702,7 @@ function passwordGate() {
 /* =============================================================
    SHELL
    ============================================================= */
-const PAGES = { dashboard: pDashboard, orders: pOrders, designs: pDesigns, affiliates: pAffiliates, production: pProduction, payouts: pPayouts, savings: pSavings, tasks: pTasks, leaderboard: pLeaderboard, targets: pTargets, settings: pSettings };
+const PAGES = { today: pToday, dashboard: pDashboard, orders: pOrders, designs: pDesigns, affiliates: pAffiliates, production: pProduction, payouts: pPayouts, savings: pSavings, tasks: pTasks, leaderboard: pLeaderboard, targets: pTargets, settings: pSettings };
 const allowed = (k) => !!PAGES[k] && navFor().some((n) => n[0] === k);
 async function render() {
   $('#nav').innerHTML = navFor().map(([k, v]) => `<a data-k="${k}" class="${k === current ? 'on' : ''}">${v}</a>`).join('');
@@ -653,7 +721,7 @@ async function boot() {
   $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
   if (ME.must_change) { await passwordGate(); ME.must_change = false; }
   $('#who').textContent = ME.name + ' · ' + ME.role;
-  const h = location.hash.slice(1); current = allowed(h) ? h : (ME.role === 'admin' ? 'dashboard' : 'tasks');
+  const h = location.hash.slice(1); current = allowed(h) ? h : (ME.role === 'admin' ? 'today' : 'tasks');
   render();
 }
 $('#loginForm').onsubmit = async (e) => {

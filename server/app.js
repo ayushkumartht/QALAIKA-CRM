@@ -512,6 +512,57 @@ function kpis(list) {
 const sumBy = (arr, kf, vf) => { const m = {}; arr.forEach((x) => { const k = kf(x); if (k != null) m[k] = (m[k] || 0) + vf(x); }); return m; };
 const toList = (m, n) => Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, n).map(([label, value]) => ({ label, value }));
 
+/* ---------- founder desk: what needs attention today ---------- */
+app.get('/api/founder/today', wrap((req, res) => {
+  const all = loadOrders(), now = Date.now(), t0 = today(), y0 = new Date(now - 864e5).toISOString().slice(0, 10), mon = t0.slice(0, 7);
+  const sale = all.filter((o) => o.counted), sum = (l, f) => l.reduce((s, o) => s + f(o), 0);
+  const days = (d) => Math.floor((now - Date.parse(d + 'T00:00:00Z')) / 864e5);
+  const alerts = [], add = (level, text, page) => alerts.push({ level, text, page });
+  const pending = all.filter((o) => o.status === 'pending'), oldPending = pending.filter((o) => days(o.order_date) >= 1);
+  if (oldPending.length) add('high', `${oldPending.length} order${oldPending.length > 1 ? 's are' : ' is'} still Pending since ${days(oldPending[oldPending.length - 1].order_date)}+ day(s). Confirm or cancel ${oldPending.length > 1 ? 'them' : 'it'}.`, 'orders');
+  const toShip = all.filter((o) => ['confirmed', 'in_production'].includes(o.status) && days(o.order_date) >= 5);
+  if (toShip.length) add('high', `${toShip.length} order${toShip.length > 1 ? 's' : ''} confirmed 5+ days ago and not shipped yet.`, 'orders');
+  const noTrack = all.filter((o) => o.status === 'shipped' && !o.tracking_no);
+  if (noTrack.length) add('med', `${noTrack.length} shipped order${noTrack.length > 1 ? 's have' : ' has'} no tracking number.`, 'orders');
+  const designs = q.all("SELECT * FROM designs WHERE status IN ('live','sold_out')");
+  for (const d of designs) {
+    if (!d.batch_size) continue;
+    const sold = sale.filter((o) => o.design_id === d.id).reduce((s, o) => s + o.qty, 0), left = d.batch_size - sold;
+    if (left <= 0 && d.status === 'live') add('high', `${d.name} is sold out but still marked Live.`, 'designs');
+    else if (left > 0 && left <= 5) add('med', `${d.name}: only ${left} piece${left > 1 ? 's' : ''} left. Plan the next batch.`, 'production');
+  }
+  const open = q.all("SELECT * FROM tasks WHERE status IN ('todo','in_progress')"), overdue = open.filter((t) => t.deadline && Date.parse(t.deadline) < now);
+  if (overdue.length) add('high', `${overdue.length} team task${overdue.length > 1 ? 's are' : ' is'} overdue.`, 'tasks');
+  const waiting = q.get("SELECT COUNT(*) n FROM tasks WHERE status='submitted'").n;
+  if (waiting) add('med', `${waiting} finished task${waiting > 1 ? 's are' : ' is'} waiting for your approval.`, 'tasks');
+  const due = q.get("SELECT COALESCE(SUM(amount),0) v, COUNT(*) n FROM payouts WHERE status='due'");
+  if (due.n) add('med', `Affiliate commission to pay: Rs ${Math.round(due.v).toLocaleString('en-IN')} (${due.n} payout${due.n > 1 ? 's' : ''}).`, 'payouts');
+  const needs = q.get('SELECT COUNT(*) n FROM ig_contacts WHERE needs_human=1').n;
+  if (needs) add('high', `${needs} Instagram chat${needs > 1 ? 's need' : ' needs'} you (the AI did not answer on purpose).`, 'instagram');
+  // month target pace
+  const tg = q.get('SELECT * FROM targets WHERE month=?', mon), monthUnits = sum(sale.filter((o) => o.order_date.startsWith(mon)), (o) => o.qty);
+  let target = null;
+  if (tg && tg.target_units) {
+    const dim = new Date(+mon.slice(0, 4), +mon.slice(5, 7), 0).getDate(), day = +t0.slice(8), expected = Math.round(tg.target_units * day / dim);
+    target = { units: monthUnits, target: tg.target_units, expected_by_today: expected, pct: Math.round(monthUnits / tg.target_units * 100) };
+    if (monthUnits < expected * 0.7) add('med', `Behind the monthly target: ${monthUnits} of ${tg.target_units} pieces (should be near ${expected} by today).`, 'targets');
+  }
+  const order = { high: 0, med: 1, low: 2 };
+  alerts.sort((a, b) => order[a.level] - order[b.level]);
+  const monthSale = sale.filter((o) => o.order_date.startsWith(mon)), top = {};
+  monthSale.forEach((o) => { top[o.design] = (top[o.design] || 0) + o.qty; });
+  const topDesign = Object.entries(top).sort((a, b) => b[1] - a[1])[0];
+  ok(res, {
+    today: { revenue: sum(sale.filter((o) => o.order_date === t0), (o) => o.revenue), orders: sale.filter((o) => o.order_date === t0).length },
+    yesterday: { revenue: sum(sale.filter((o) => o.order_date === y0), (o) => o.revenue) },
+    week: { revenue: sum(sale.filter((o) => days(o.order_date) < 7), (o) => o.revenue), orders: sale.filter((o) => days(o.order_date) < 7).length },
+    month: { revenue: sum(monthSale, (o) => o.revenue), profit: sum(monthSale, (o) => o.profit), orders: monthSale.length, units: sum(monthSale, (o) => o.qty), top_design: topDesign ? { name: topDesign[0], units: topDesign[1] } : null },
+    to_ship: all.filter((o) => ['confirmed', 'in_production'].includes(o.status)).length, pending: pending.length,
+    savings: q.get("SELECT COALESCE(SUM(CASE WHEN kind='saved' THEN amount ELSE -amount END),0) v FROM savings").v,
+    target, alerts, recent: all.slice(0, 5).map((o) => ({ id: o.id, code: o.code, customer: o.customer, design: o.design, revenue: o.revenue, status: o.status, order_date: o.order_date })),
+  });
+}));
+
 app.get('/api/dashboard', wrap((req, res) => {
   const days = req.query.days === 'all' ? 3650 : Math.max(1, +req.query.days || 90);
   const channel = req.query.channel || 'all';
