@@ -68,7 +68,19 @@ CREATE TABLE IF NOT EXISTS savings (
   id INTEGER PRIMARY KEY, entry_date TEXT NOT NULL, amount REAL NOT NULL, kind TEXT DEFAULT 'saved',
   category TEXT, note TEXT, created_by INTEGER
 );
-CREATE INDEX IF NOT EXISTS ix_tasks_assignee ON tasks(assignee_id);CREATE INDEX IF NOT EXISTS ix_orders_date ON orders(order_date);
+CREATE INDEX IF NOT EXISTS ix_tasks_assignee ON tasks(assignee_id);CREATE TABLE IF NOT EXISTS ig_kv (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS ig_snapshots (date TEXT PRIMARY KEY, followers INTEGER, follows INTEGER, media_count INTEGER);
+CREATE TABLE IF NOT EXISTS ig_rules (
+  id INTEGER PRIMARY KEY, name TEXT, trigger TEXT, keywords TEXT, match_type TEXT DEFAULT 'contains',
+  reply_text TEXT, dm_text TEXT, media_id TEXT, enabled INTEGER DEFAULT 1, hits INTEGER DEFAULT 0, created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS ig_contacts (id TEXT PRIMARY KEY, username TEXT, first_seen TEXT, last_in_at TEXT);
+CREATE TABLE IF NOT EXISTS ig_messages (
+  id INTEGER PRIMARY KEY, ig_mid TEXT UNIQUE, contact_id TEXT, direction TEXT, kind TEXT, text TEXT, at TEXT,
+  rule_id INTEGER, status TEXT, error TEXT, media_id TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_igm_contact ON ig_messages(contact_id, at);
+CREATE TABLE IF NOT EXISTS ig_comment_replies (comment_id TEXT PRIMARY KEY, at TEXT);CREATE INDEX IF NOT EXISTS ix_orders_date ON orders(order_date);
 CREATE INDEX IF NOT EXISTS ix_orders_aff ON orders(affiliate_id);
 CREATE INDEX IF NOT EXISTS ix_orders_design ON orders(design_id);
 `;
