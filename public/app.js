@@ -198,3 +198,43 @@ const navFor = () => (ME && ME.role === 'admin' ? NAV : NAV.filter((n) => TEAM_P
 const view = () => $('#view');
 const setActions = (h) => ($('#actions').innerHTML = h || '');
 
+/* =============================================================
+   DASHBOARD
+   ============================================================= */
+const DF = { days: '90', channel: 'all', group: 'week' };
+async function pDashboard() {
+  const d = await api(`/dashboard?days=${DF.days}&channel=${DF.channel}&group=${DF.group}`);
+  const k = d.kpis, p = d.prev, x = d.extra;
+  view().innerHTML = `
+  <div class="bar">
+    <select id="fd">${[['30', 'Last 30 days'], ['60', 'Last 60 days'], ['90', 'Last 90 days'], ['365', 'Last year'], ['all', 'All time']].map(([v, l]) => `<option value="${v}" ${DF.days === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    <select id="fc"><option value="all">All channels</option>${Object.entries(CHANNEL).map(([v, l]) => `<option value="${v}" ${DF.channel === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    <select id="fg">${['day', 'week', 'month'].map((v) => `<option value="${v}" ${DF.group === v ? 'selected' : ''}>Revenue by ${v}</option>`).join('')}</select>
+  </div>
+  <div class="kpis">
+    ${kpi('Total orders', k.orders, chg(k.orders, p.orders))}${kpi('Units sold', k.units, chg(k.units, p.units))}
+    ${kpi('Revenue', inr(k.revenue), chg(k.revenue, p.revenue))}${kpi('Net revenue', inr(k.net), chg(k.net, p.net))}
+    ${kpi('Avg order value', inr(k.aov), chg(k.aov, p.aov))}${kpi('Gross profit', inr(k.profit), chg(k.profit, p.profit))}
+    ${kpi('Active affiliates', x.activeAffiliates, 'sold in last 30 days')}${kpi('Total affiliates', x.totalAffiliates, '')}
+    ${kpi('Designs live', x.designsLive, x.designsInstagram + ' on Instagram')}${kpi('Return rate', (k.returnRate * 100).toFixed(1) + '%', chg(k.returnRate, p.returnRate, true))}
+  </div>
+  <div class="grid">
+    ${cc('c1', 'Revenue over time', 'Growth at a glance')}${cc('c2', 'Orders by channel', 'Where sales come from')}
+    ${cc('c3', 'Top designs', 'Units sold')}${cc('c4', 'Top 10 affiliates', 'Revenue')}
+    ${cc('c5', 'Orders by city', '')}${cc('c6', 'Order status funnel', 'Spot stuck orders')}
+    ${cc('c7', 'Artform performance', 'Revenue')}${cc('c8', 'Targets vs actual', 'Units per month')}
+  </div>`;
+  $('#fd').onchange = (e) => { DF.days = e.target.value; render(); };
+  $('#fc').onchange = (e) => { DF.channel = e.target.value; render(); };
+  $('#fg').onchange = (e) => { DF.group = e.target.value; render(); };
+  const L = (a) => a.map((i) => i.label), V = (a) => a.map((i) => i.value);
+  mk('c1', 'line', L(d.revenueSeries).map((l) => (DF.group === 'month' ? fmonth(l) : fdate(l))), [{ label: 'Revenue ₹', data: V(d.revenueSeries), fill: true }]);
+  mk('c2', 'doughnut', L(d.channels).map((c) => CHANNEL[c] || c), [{ data: V(d.channels) }]);
+  mk('c3', 'bar', L(d.topDesigns), [{ label: 'Units', data: V(d.topDesigns) }], { h: 1 });
+  mk('c4', 'bar', L(d.topAffiliates), [{ label: 'Revenue ₹', data: V(d.topAffiliates), backgroundColor: '#d08f91' }], { h: 1 });
+  mk('c5', 'bar', L(d.cities), [{ label: 'Orders', data: V(d.cities), backgroundColor: '#c9b2ae' }]);
+  mk('c6', 'bar', L(d.funnel).map((s) => STATUS[s]), [{ label: 'Orders', data: V(d.funnel) }], { h: 1 });
+  mk('c7', 'bar', L(d.artforms), [{ label: 'Revenue ₹', data: V(d.artforms), backgroundColor: '#b3363b' }]);
+  mk('c8', 'bar', d.targets.map((t) => fmonth(t.label)), [{ label: 'Actual units', data: d.targets.map((t) => t.actual) }, { label: 'Target units', data: d.targets.map((t) => t.target), type: 'line', borderColor: '#2b1416', backgroundColor: '#2b1416', pointRadius: 3 }]);
+}
+
