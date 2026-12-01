@@ -504,3 +504,105 @@ function custForm(c) {
   drawer(c.name + ' · ' + c.phone, formHTML(F, c), { onSave: async (el, close) => { await api('/customers/' + c.id, { method: 'PUT', body: readForm(el, F) }); close(); toast('Saved'); render(); } });
 }
 
+/* =============================================================
+   PRODUCTION
+   ============================================================= */
+async function pProduction() {
+  setActions('<button class="btn brand" id="addB">+ New batch</button>');
+  const [B, D] = await Promise.all([api('/batches'), api('/designs')]);
+  view().innerHTML = `
+  <div class="kan">${Object.entries(STAGES).map(([s, l]) => `<div class="col"><h4>${l} (${B.filter((b) => b.status === s).length})</h4>${B.filter((b) => b.status === s).map((b) => `<div class="kc" data-id="${b.id}"><b>${b.code}</b> ${esc(b.design)}<br>${b.pieces_received}/${b.pieces_ordered} pcs · ${esc(b.tailor || '')}</div>`).join('') || '<div class="muted" style="font-size:12px">Empty</div>'}</div>`).join('')}</div>
+  <div class="grid">${cc('p1', 'Stock on hand per design', 'Received minus sold')}${cc('p2', 'Cost per batch', 'Fabric ₹')}</div>
+  <div class="tw"><table><thead><tr><th>Batch</th><th>Design</th><th class="num">Metres</th><th class="num">Fabric cost</th><th>Tailor</th><th>Embroidery by</th><th class="num">Ordered</th><th class="num">Received</th><th>Start</th><th>Ready</th><th>Stage</th></tr></thead><tbody>
+  ${B.map((b) => `<tr class="click" data-id="${b.id}"><td><b>${b.code}</b></td><td>${esc(b.design)}</td><td class="num">${b.fabric_metres}</td><td class="num">${inr(b.fabric_cost)}</td><td>${esc(b.tailor || '')}</td><td>${esc(b.embroidery_by || '')}</td><td class="num">${b.pieces_ordered}</td><td class="num">${b.pieces_received}</td><td>${fdate(b.start_date)}</td><td>${fdate(b.ready_date)}</td><td>${STAGES[b.status] || b.status}</td></tr>`).join('') || '<tr><td colspan="11" class="empty">No batches yet.</td></tr>'}</tbody></table></div>`;
+  $('#addB').onclick = () => batchForm(null, D);
+  view().querySelectorAll('[data-id]').forEach((e) => (e.onclick = () => batchForm(B.find((b) => b.id == e.dataset.id), D)));
+  const recv = group(B, (b) => b.design_id, (b) => b.pieces_received);
+  mk('p1', 'bar', D.map((d) => d.name), [{ label: 'In stock', data: D.map((d) => Math.max(0, (recv[d.id] || 0) - d.units_sold)), backgroundColor: '#c9b2ae' }], { h: 1 });
+  mk('p2', 'bar', B.map((b) => b.code), [{ label: 'Fabric ₹', data: B.map((b) => b.fabric_cost) }]);
+}
+function batchForm(b, D) {
+  const F = [
+    { k: 'design_id', label: 'Design', t: 'select', opts: D.map((d) => [d.id, d.name]) }, { k: 'status', label: 'Stage', t: 'select', opts: STAGES },
+    { k: 'fabric_metres', label: 'Fabric bought (m)', t: 'number', def: 0 }, { k: 'fabric_cost', label: 'Fabric cost ₹', t: 'number', def: 0 },
+    { k: 'tailor', label: 'Tailor' }, { k: 'embroidery_by', label: 'Embroidery done by' },
+    { k: 'pieces_ordered', label: 'Pieces ordered', t: 'number', def: 0 }, { k: 'pieces_received', label: 'Pieces received', t: 'number', def: 0 },
+    { k: 'start_date', label: 'Start date', t: 'date' }, { k: 'ready_date', label: 'Ready date', t: 'date' },
+  ];
+  drawer(b ? 'Edit ' + b.code : 'New batch', formHTML(F, b || {}), {
+    extra: b ? '<button class="btn danger" data-del style="margin-right:auto" type="button">Delete</button>' : '',
+    onSave: async (el, close) => { await api(b ? '/batches/' + b.id : '/batches', { method: b ? 'PUT' : 'POST', body: readForm(el, F) }); close(); toast('Saved'); render(); },
+  });
+  const del = $('[data-del]'); if (del) del.onclick = guard(async () => { if (confirmDo('Delete batch?')) { await api('/batches/' + b.id, { method: 'DELETE' }); document.querySelector('.overlay').remove(); render(); } });
+}
+
+/* =============================================================
+   PAYOUTS
+   ============================================================= */
+async function pPayouts() {
+  const P = await api('/payouts');
+  setActions(ME.role === 'admin' ? '<button class="btn brand" id="gen">Generate this month</button>' : '');
+  view().innerHTML = `
+  <div class="kpis">${kpi('Paid so far', inr(sum(P.filter((p) => p.status === 'paid'), (p) => p.amount)), '')}${kpi('Due now', inr(sum(P.filter((p) => p.status === 'due'), (p) => p.amount)), P.filter((p) => p.status === 'due').length + ' payouts')}</div>
+  <div class="grid">${cc('y1', 'Payouts per month', 'Paid vs due')}</div>
+  <div class="tw"><table><thead><tr><th>ID</th><th>Affiliate</th><th>UPI</th><th>Period</th><th class="num">Amount</th><th>Paid on</th><th>Method</th><th>Reference</th><th>Status</th><th></th></tr></thead><tbody>
+  ${P.map((p) => `<tr><td>${p.code}</td><td><b>${esc(p.affiliate)}</b></td><td>${esc(p.upi_id || '')}</td><td>${fmonth(p.period)}</td><td class="num">${inr(p.amount)}</td><td>${fdate(p.paid_on)}</td><td>${esc(p.method || '-')}</td><td>${esc(p.reference || '-')}</td><td>${tag(p.status, p.status === 'paid' ? 'Paid' : 'Due')}</td><td>${p.status === 'due' && ME.role === 'admin' ? `<button class="btn sm" data-pay="${p.id}">Mark paid</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="10" class="empty">No payouts yet. Click Generate once orders are delivered.</td></tr>'}</tbody></table></div>`;
+  const g = $('#gen'); if (g) g.onclick = guard(async () => { const r = await api('/payouts/generate', { method: 'POST', body: {} }); toast(r.created + ' payout(s) created'); render(); });
+  view().querySelectorAll('[data-pay]').forEach((b) => (b.onclick = () => {
+    const F = [{ k: 'method', label: 'Method', t: 'select', opts: ['UPI', 'Bank transfer'] }, { k: 'reference', label: 'Reference no.' }];
+    drawer('Mark as paid', formHTML(F, {}), { saveLabel: 'Mark paid', onSave: async (el, close) => { await api(`/payouts/${b.dataset.pay}/pay`, { method: 'PUT', body: readForm(el, F) }); close(); toast('Marked paid'); render(); } });
+  }));
+  const months = [...new Set(P.map((p) => p.period))].sort();
+  mk('y1', 'bar', months.map(fmonth), [{ label: 'Paid', data: months.map((m) => sum(P.filter((p) => p.period === m && p.status === 'paid'), (p) => p.amount)) }, { label: 'Due', data: months.map((m) => sum(P.filter((p) => p.period === m && p.status === 'due'), (p) => p.amount)), backgroundColor: '#d08f91' }], { stack: 1 });
+}
+
+/* =============================================================
+   TARGETS
+   ============================================================= */
+async function pTargets() {
+  setActions('<button class="btn ghost" id="addM">+ Add next month</button>');
+  const T = await api('/targets'), cur = new Date().toISOString().slice(0, 7);
+  const tu = sum(T, (t) => t.target_units), tr = sum(T, (t) => t.target_revenue);
+  view().innerHTML = `<p class="hint" style="margin-top:0">These are <b>targets</b>, not real sales. Actuals are calculated from your orders. Edit a target and it saves when you leave the box.</p>
+  <div class="kpis">${kpi('Year plan units', tu.toLocaleString('en-IN'), 'target')}${kpi('Year plan revenue', inr(tr), 'target')}</div>
+  <div class="grid">${cc('t1', 'Units: target vs actual', '')}${cc('t2', 'Revenue: target vs actual', '')}</div>
+  <div class="tw"><table><thead><tr><th>Month</th><th class="num">Target units</th><th class="num">Target revenue ₹</th><th class="num">Actual units</th><th class="num">Actual revenue</th><th class="num">% of target</th></tr></thead><tbody>
+  ${T.map((t) => { const past = t.month <= cur, pct = t.target_units ? t.actual_units / t.target_units * 100 : 0; return `<tr><td><b>${fmonth(t.month)}</b></td><td class="num"><input type="number" data-m="${t.month}" data-f="target_units" value="${t.target_units}" style="width:90px;text-align:right"></td><td class="num"><input type="number" data-m="${t.month}" data-f="target_revenue" value="${t.target_revenue}" style="width:120px;text-align:right"></td><td class="num">${past ? t.actual_units : '-'}</td><td class="num">${past ? inr(t.actual_revenue) : '-'}</td><td class="num">${past ? `<span class="${pct >= 100 ? 'up' : 'down'}">${pct.toFixed(0)}% ${pct >= 100 ? 'on track' : 'behind'}</span>` : '-'}</td></tr>`; }).join('')}</tbody></table></div>`;
+  view().querySelectorAll('input[data-m]').forEach((i) => (i.onchange = guard(async () => {
+    const m = i.dataset.m, row = T.find((t) => t.month === m); row[i.dataset.f] = +i.value;
+    await api('/targets/' + m, { method: 'PUT', body: { target_units: row.target_units, target_revenue: row.target_revenue } }); toast('Target saved'); render();
+  })));
+  $('#addM').onclick = guard(async () => {
+    const last = T.length ? T[T.length - 1] : { month: cur, target_units: 100, target_revenue: 179900 }; const d = new Date(last.month + '-01T00:00:00'); d.setMonth(d.getMonth() + 1);
+    const m = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); await api('/targets/' + m, { method: 'PUT', body: { target_units: last.target_units, target_revenue: last.target_revenue } }); render();
+  });
+  const lb = T.map((t) => fmonth(t.month));
+  mk('t1', 'bar', lb, [{ label: 'Actual', data: T.map((t) => (t.month <= cur ? t.actual_units : null)) }, { label: 'Target', data: T.map((t) => t.target_units), type: 'line', borderColor: '#2b1416', backgroundColor: '#2b1416', pointRadius: 3 }]);
+  mk('t2', 'bar', lb, [{ label: 'Actual ₹', data: T.map((t) => (t.month <= cur ? t.actual_revenue : null)), backgroundColor: '#8a1c20' }, { label: 'Target ₹', data: T.map((t) => t.target_revenue), type: 'line', borderColor: '#d08f91', backgroundColor: '#d08f91', pointRadius: 3 }]);
+}
+
+/* =============================================================
+   SETTINGS
+   ============================================================= */
+async function pSettings() {
+  const S = await api('/settings'), admin = ME.role === 'admin';
+  const users = admin ? await api('/users') : [];
+  view().innerHTML = `<div class="grid">
+   <div class="card"><h3>Affiliate commission</h3><div class="sub">Flat amount per piece (currently ₹200 for every affiliate). Change it on each affiliate. Commission is earned when an order is Delivered.</div>
+     <label class="muted" style="display:grid;gap:4px;font-size:12px;margin:10px 0">Return window (days)<input type="number" id="rw" value="${S.return_window_days}"></label>
+     ${admin ? '<button class="btn brand" id="saveS">Save</button>' : '<span class="hint">Only admins can change settings.</span>'}</div>
+   <div class="card"><h3>Change my password</h3><div class="sub">Signed in as ${esc(ME.email)}</div>
+     <div class="form"><label class="full">Current password<input type="password" id="pc"></label><label class="full">New password (6+ characters)<input type="password" id="pn"></label></div><br><button class="btn" id="chPw">Update password</button></div>
+   ${admin ? `<div class="card"><h3>Team logins</h3><div class="sub">Admins edit everything. Team members cannot change settings, delete orders or pay out.</div>
+     <table><tbody>${users.map((u) => `<tr><td>${esc(u.name)}<br><span class="muted">${esc(u.email)}</span></td><td>${tag(u.role === 'admin' ? 'active' : 'draft', u.role)}</td><td><button class="btn ghost sm" data-pw="${u.id}">Reset password</button> ${u.email === ME.email ? '' : `<button class="btn danger sm" data-du="${u.id}">Remove</button>`}</td></tr>`).join('')}</tbody></table><br>
+     <div class="form"><label>Name<input id="un"></label><label>Email<input id="ue" type="email"></label><label>Password<input id="up" type="password"></label><label>Role<select id="ur"><option value="team">Team</option><option value="admin">Admin</option></select></label></div><br><button class="btn" id="addU">Add user</button></div>` : ''}
+  </div>`;
+  const sv = $('#saveS'); if (sv) sv.onclick = guard(async () => {
+    await api('/settings', { method: 'PUT', body: { return_window_days: +$('#rw').value } }); toast('Settings saved');
+  });
+  $('#chPw').onclick = guard(async () => { await api('/password', { method: 'POST', body: { current: $('#pc').value, next: $('#pn').value } }); toast('Password updated'); $('#pc').value = $('#pn').value = ''; });
+  const au = $('#addU'); if (au) au.onclick = guard(async () => { await api('/users', { method: 'POST', body: { name: $('#un').value, email: $('#ue').value, password: $('#up').value, role: $('#ur').value } }); toast('User added'); render(); });
+  view().querySelectorAll('[data-pw]').forEach((b) => (b.onclick = () => { const u = users.find((x) => x.id == b.dataset.pw); const F = [{ k: 'password', label: 'New password for ' + u.name + ' (6+ characters)', t: 'text', full: 1 }]; drawer('Reset password', formHTML(F, {}), { saveLabel: 'Set password', onSave: async (el, close) => { await api('/users/' + u.id, { method: 'PUT', body: { name: u.name, email: u.email, password: readForm(el, F).password } }); close(); toast('Password changed'); } }); }));
+  view().querySelectorAll('[data-du]').forEach((b) => (b.onclick = guard(async () => { if (confirmDo('Remove this user?')) { await api('/users/' + b.dataset.du, { method: 'DELETE' }); render(); } })));
+}
+
