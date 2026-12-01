@@ -440,3 +440,67 @@ async function designForm(id) {
   if (del) del.onclick = guard(async () => { if (confirmDo('Delete this design and its images?')) { await api('/designs/' + id, { method: 'DELETE' }); dr.close(); toast('Design deleted'); render(); } });
 }
 
+/* =============================================================
+   AFFILIATES
+   ============================================================= */
+const AFIELDS = [
+  { k: 'name', label: 'Name *', req: 1 }, { k: 'instagram', label: 'Instagram handle' }, { k: 'followers', label: 'Followers', t: 'number', def: 0 },
+  { k: 'city', label: 'City', def: 'Mumbai' }, { k: 'area', label: 'Area / college' },
+  { k: 'type', label: 'Type', t: 'select', opts: ['College ambassador', 'Micro-influencer', 'Reseller', 'Friend referral'] },
+  { k: 'referral_code', label: 'Referral code', ph: 'Auto, e.g. RIYA10' }, { k: 'commission_flat', label: 'Commission per piece ₹', t: 'number', def: 200 },
+  { k: 'phone', label: 'Phone' }, { k: 'upi_id', label: 'UPI ID' },
+  { k: 'status', label: 'Status', t: 'select', opts: { active: 'Active', inactive: 'Inactive', paused: 'Paused' } }, { k: 'joined_on', label: 'Joined on', t: 'date' },
+];
+async function pAffiliates() {
+  setActions('<button class="btn brand" id="addA">+ Add affiliate</button>');
+  const A = await api('/affiliates');
+  const act = A.filter((a) => a.month_orders > 0).length, byRev = [...A].sort((a, b) => b.revenue - a.revenue);
+  view().innerHTML = `
+  <div class="kpis">${kpi('Affiliates', A.length, A.filter((a) => a.status === 'active').length + ' active')}${kpi('Sold this month', act, '')}${kpi('Revenue via affiliates', inr(sum(A, (a) => a.revenue)), '')}${kpi('Commission due', inr(sum(A, (a) => a.due)), 'delivered, unpaid')}</div>
+  <div class="grid">${cc('a1', 'Leaderboard', 'Top affiliates by revenue')}${cc('a2', 'Active vs inactive', 'Sold this month')}${cc('a3', 'Orders by city', 'Delhi vs Mumbai')}${cc('a4', 'Commission paid vs due', 'Top 8')}${cc('a5', 'Affiliates by city', '')}</div>
+  <div class="tw"><table><thead><tr><th>ID</th><th>Name</th><th>Instagram</th><th>Area</th><th>Type</th><th>City</th><th>Code</th><th class="num">Per piece</th><th class="num">Orders</th><th class="num">Revenue</th><th class="num">Earned</th><th class="num">Paid</th><th class="num">Due</th><th>Status</th></tr></thead><tbody>
+  ${byRev.map((a) => `<tr class="click" data-id="${a.id}"><td>${a.code}</td><td><b>${esc(a.name)}</b></td><td>${esc(a.instagram || '')}</td><td>${esc(a.area || '')}</td><td>${esc(a.type || '')}</td><td>${esc(a.city || '')}</td><td>${esc(a.referral_code)}</td>
+   <td class="num">${inr(a.commission_flat)}</td><td class="num">${a.orders}</td><td class="num">${inr(a.revenue)}</td><td class="num">${inr(a.earned)}</td><td class="num">${inr(a.paid)}</td><td class="num">${inr(a.due)}</td><td>${tag(a.status, a.status[0].toUpperCase() + a.status.slice(1))}</td></tr>`).join('')}</tbody></table></div>`;
+  $('#addA').onclick = () => affForm();
+  view().querySelectorAll('tr.click').forEach((tr) => (tr.onclick = () => affForm(A.find((x) => x.id == tr.dataset.id))));
+  const t = byRev.slice(0, 10);
+  mk('a1', 'bar', t.map((a) => a.name), [{ label: 'Revenue ₹', data: t.map((a) => a.revenue), backgroundColor: '#d08f91' }], { h: 1 });
+  mk('a2', 'doughnut', ['Sold this month', 'No sale yet'], [{ data: [act, A.length - act] }]);
+  const ar = topN(group(A, (a) => a.city || 'Other', (a) => a.orders), 10); mk('a3', 'bar', ar.map((x) => x[0]), [{ label: 'Orders', data: ar.map((x) => x[1]), backgroundColor: '#c9b2ae' }]);
+  const t8 = byRev.slice(0, 8); mk('a4', 'bar', t8.map((a) => a.name), [{ label: 'Paid', data: t8.map((a) => a.paid) }, { label: 'Due', data: t8.map((a) => a.due), backgroundColor: '#d08f91' }], { stack: 1 });
+  const ty = group(A, (a) => a.city || 'Other', () => 1); mk('a5', 'doughnut', Object.keys(ty), [{ data: Object.values(ty) }]);
+}
+function affForm(a) {
+  drawer(a ? 'Edit ' + a.code : 'Add affiliate', formHTML(AFIELDS, a || {}) + (a ? `<p class="hint" style="margin-top:14px">Referral link: <b>yourbrand.in/?ref=${esc(a.referral_code)}</b><br>Commission: <b>${inr(a.commission_flat)}</b> per piece. Earned ${inr(a.earned)}, paid ${inr(a.paid)}, due ${inr(a.due)}.</p>` : ''), {
+    extra: a ? '<button class="btn danger" data-del style="margin-right:auto" type="button">Delete</button>' : '',
+    onSave: async (el, close) => { const b = readForm(el, AFIELDS); await api(a ? '/affiliates/' + a.id : '/affiliates', { method: a ? 'PUT' : 'POST', body: b }); close(); toast('Saved'); render(); },
+  });
+  const del = $('[data-del]'); if (del) del.onclick = guard(async () => { if (confirmDo('Delete this affiliate?')) { await api('/affiliates/' + a.id, { method: 'DELETE' }); document.querySelector('.overlay').remove(); toast('Deleted'); render(); } });
+}
+
+/* =============================================================
+   CUSTOMERS
+   ============================================================= */
+async function pCustomers() {
+  const C = (await api('/customers')).filter((c) => c.orders > 0 || true);
+  const buyers = C.filter((c) => c.orders > 0), rep = buyers.filter((c) => c.orders > 1);
+  view().innerHTML = `
+  <div class="kpis">${kpi('Customers', C.length, '')}${kpi('Repeat buyers', rep.length, buyers.length ? (rep.length / buyers.length * 100).toFixed(0) + '% of buyers' : '')}${kpi('Avg lifetime value', inr(buyers.length ? sum(buyers, (c) => c.total_spent) / buyers.length : 0), '')}</div>
+  <div class="grid">${cc('u1', 'New vs repeat', '')}${cc('u2', 'Customers by city', '')}${cc('u3', 'Top 10 by lifetime value', '')}</div>
+  <div class="bar"><input class="grow" id="cq" placeholder="Search name, phone, city"></div>
+  <div class="tw"><table><thead><tr><th>ID</th><th>Name</th><th>Phone</th><th>Instagram</th><th>City</th><th>First order</th><th class="num">Orders</th><th class="num">Total spent</th><th>Came via</th></tr></thead><tbody id="cb"></tbody></table></div>`;
+  const draw = () => {
+    const s = $('#cq').value.toLowerCase();
+    $('#cb').innerHTML = C.filter((c) => !s || [c.name, c.phone, c.city].join(' ').toLowerCase().includes(s)).map((c) => `<tr class="click" data-id="${c.id}"><td>${c.code}</td><td><b>${esc(c.name)}</b></td><td>${c.phone}</td><td>${esc(c.instagram || '')}</td><td>${esc(c.city || '')}</td><td>${fdate(c.first_order)}</td><td class="num">${c.orders}</td><td class="num">${inr(c.total_spent)}</td><td>${esc(CHANNEL[c.came_via] || c.came_via || '-')}</td></tr>`).join('');
+    $('#cb').querySelectorAll('tr.click').forEach((tr) => (tr.onclick = () => custForm(C.find((x) => x.id == tr.dataset.id))));
+  };
+  $('#cq').oninput = draw; draw();
+  mk('u1', 'doughnut', ['New (1 order)', 'Repeat'], [{ data: [buyers.length - rep.length, rep.length] }]);
+  const ct = topN(group(C, (c) => c.city || 'Unknown', () => 1), 8); mk('u2', 'bar', ct.map((x) => x[0]), [{ label: 'Customers', data: ct.map((x) => x[1]), backgroundColor: '#b3363b' }]);
+  const t = buyers.slice(0, 10); mk('u3', 'bar', t.map((c) => c.name), [{ label: 'Spent ₹', data: t.map((c) => c.total_spent) }], { h: 1 });
+}
+function custForm(c) {
+  const F = [{ k: 'name', label: 'Name', req: 1 }, { k: 'email', label: 'Email' }, { k: 'instagram', label: 'Instagram' }, { k: 'city', label: 'City' }, { k: 'notes', label: 'Notes', t: 'textarea', full: 1 }];
+  drawer(c.name + ' · ' + c.phone, formHTML(F, c), { onSave: async (el, close) => { await api('/customers/' + c.id, { method: 'PUT', body: readForm(el, F) }); close(); toast('Saved'); render(); } });
+}
+
