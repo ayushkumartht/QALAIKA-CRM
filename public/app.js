@@ -269,7 +269,7 @@ function drawOrders() {
   const q = OF.q.toLowerCase();
   const rows = ORD.filter((o) => (OF.status === 'all' || o.status === OF.status) && (OF.channel === 'all' || o.channel === OF.channel)
     && (!q || [o.code, o.customer, o.phone, o.design].join(' ').toLowerCase().includes(q)));
-  $('#ob').innerHTML = rows.map((o) => `<tr class="click" data-id="${o.id}"><td><b>${o.code}</b></td><td>${fdate(o.order_date)}</td><td>${esc(o.customer)}</td><td>${esc(o.design)}</td><td>${o.size}</td><td class="num">${o.qty}</td><td class="num">${inr(o.revenue)}</td><td>${CHANNEL[o.channel] || o.channel}</td><td>${esc(o.affiliate || '-')}</td><td class="num">${o.affiliate ? inr(o.commission) : '-'}</td><td>${tag(o.status)}</td><td>${PAYMENT[o.payment] || o.payment}</td></tr>`).join('')
+  $('#ob').innerHTML = rows.map((o) => `<tr class="click" data-id="${o.id}"><td><b>${o.code}</b></td><td>${fdate(o.order_date)}</td><td>${esc(o.customer)}</td><td>${esc(o.design)}</td><td>${esc(o.size)}</td><td class="num">${o.qty}</td><td class="num">${inr(o.revenue)}</td><td>${CHANNEL[o.channel] || esc(o.channel)}</td><td>${esc(o.affiliate || '-')}</td><td class="num">${o.affiliate ? inr(o.commission) : '-'}</td><td>${tag(o.status)}</td><td>${PAYMENT[o.payment] || esc(o.payment)}</td></tr>`).join('')
     || '<tr><td colspan="12" class="empty">No orders match.</td></tr>';
   $('#ob').querySelectorAll('tr.click').forEach((tr) => (tr.onclick = guard(() => orderDetail(tr.dataset.id))));
 }
@@ -344,7 +344,7 @@ async function pDesigns() {
   DES = await api('/designs');
   view().innerHTML = `
   <div class="dgrid">${DES.map((d) => `<div class="dcard" data-id="${d.id}">
-    <div class="dimg ${d.cover ? '' : 'ph linen'}" ${d.cover ? `style="background-image:url('${d.cover}')"` : ''}>${d.cover ? '' : 'Open this design<br>to add photos'}</div>
+    <div class="dimg ${d.cover ? '' : 'ph linen'}" ${d.cover ? `style="background-image:url('${esc(d.cover)}')"` : ''}>${d.cover ? '' : 'Open this design<br>to add photos'}</div>
     <div class="dbody"><b>${esc(d.name)}</b>
       <span class="muted">${esc([d.artform, d.origin, d.category].filter(Boolean).join(' · ') || 'Add details')}</span>
       <span>${inr(d.price)} <span class="muted">· margin ${inr(d.margin)}</span></span>
@@ -402,7 +402,7 @@ async function designForm(id) {
   });
   const el = dr.el, thumbs = el.querySelector('#thumbs'), drop = el.querySelector('#drop'), pick = el.querySelector('#pick');
   const paint = () => {
-    const existing = (d.images || []).map((im, i) => `<div class="th"><img src="${im.url}" alt=""><span class="cv" ${i ? 'hidden' : ''}>Cover</span><button class="rm" data-rm="${im.id}" type="button" title="Remove">×</button>
+    const existing = (d.images || []).map((im, i) => `<div class="th"><img src="${esc(im.url)}" alt=""><span class="cv" ${i ? 'hidden' : ''}>Cover</span><button class="rm" data-rm="${im.id}" type="button" title="Remove">×</button>
       <div class="acts"><input data-lab="${im.id}" value="${esc(im.label || '')}" placeholder="Label (front, back…)">${i ? `<button class="btn ghost sm" data-cover="${im.id}" type="button">Cover</button>` : ''}</div></div>`);
     const queued = queue.map((f, i) => { f._u = f._u || URL.createObjectURL(f); return `<div class="th"><img src="${f._u}" alt=""><span class="cv" ${i ? 'hidden' : ''}>Cover</span><button class="rm" data-q="${i}" type="button">×</button><div class="acts muted" style="font-size:11px">Uploads when you save</div></div>`; });
     thumbs.innerHTML = existing.concat(queued).join('');
@@ -479,32 +479,6 @@ function affForm(a) {
 }
 
 /* =============================================================
-   CUSTOMERS
-   ============================================================= */
-async function pCustomers() {
-  const C = (await api('/customers')).filter((c) => c.orders > 0 || true);
-  const buyers = C.filter((c) => c.orders > 0), rep = buyers.filter((c) => c.orders > 1);
-  view().innerHTML = `
-  <div class="kpis">${kpi('Customers', C.length, '')}${kpi('Repeat buyers', rep.length, buyers.length ? (rep.length / buyers.length * 100).toFixed(0) + '% of buyers' : '')}${kpi('Avg lifetime value', inr(buyers.length ? sum(buyers, (c) => c.total_spent) / buyers.length : 0), '')}</div>
-  <div class="grid">${cc('u1', 'New vs repeat', '')}${cc('u2', 'Customers by city', '')}${cc('u3', 'Top 10 by lifetime value', '')}</div>
-  <div class="bar"><input class="grow" id="cq" placeholder="Search name, phone, city"></div>
-  <div class="tw"><table><thead><tr><th>ID</th><th>Name</th><th>Phone</th><th>Instagram</th><th>City</th><th>First order</th><th class="num">Orders</th><th class="num">Total spent</th><th>Came via</th></tr></thead><tbody id="cb"></tbody></table></div>`;
-  const draw = () => {
-    const s = $('#cq').value.toLowerCase();
-    $('#cb').innerHTML = C.filter((c) => !s || [c.name, c.phone, c.city].join(' ').toLowerCase().includes(s)).map((c) => `<tr class="click" data-id="${c.id}"><td>${c.code}</td><td><b>${esc(c.name)}</b></td><td>${c.phone}</td><td>${esc(c.instagram || '')}</td><td>${esc(c.city || '')}</td><td>${fdate(c.first_order)}</td><td class="num">${c.orders}</td><td class="num">${inr(c.total_spent)}</td><td>${esc(CHANNEL[c.came_via] || c.came_via || '-')}</td></tr>`).join('');
-    $('#cb').querySelectorAll('tr.click').forEach((tr) => (tr.onclick = () => custForm(C.find((x) => x.id == tr.dataset.id))));
-  };
-  $('#cq').oninput = draw; draw();
-  mk('u1', 'doughnut', ['New (1 order)', 'Repeat'], [{ data: [buyers.length - rep.length, rep.length] }]);
-  const ct = topN(group(C, (c) => c.city || 'Unknown', () => 1), 8); mk('u2', 'bar', ct.map((x) => x[0]), [{ label: 'Customers', data: ct.map((x) => x[1]), backgroundColor: '#b3363b' }]);
-  const t = buyers.slice(0, 10); mk('u3', 'bar', t.map((c) => c.name), [{ label: 'Spent ₹', data: t.map((c) => c.total_spent) }], { h: 1 });
-}
-function custForm(c) {
-  const F = [{ k: 'name', label: 'Name', req: 1 }, { k: 'email', label: 'Email' }, { k: 'instagram', label: 'Instagram' }, { k: 'city', label: 'City' }, { k: 'notes', label: 'Notes', t: 'textarea', full: 1 }];
-  drawer(c.name + ' · ' + c.phone, formHTML(F, c), { onSave: async (el, close) => { await api('/customers/' + c.id, { method: 'PUT', body: readForm(el, F) }); close(); toast('Saved'); render(); } });
-}
-
-/* =============================================================
    PRODUCTION
    ============================================================= */
 async function pProduction() {
@@ -514,7 +488,7 @@ async function pProduction() {
   <div class="kan">${Object.entries(STAGES).map(([s, l]) => `<div class="col"><h4>${l} (${B.filter((b) => b.status === s).length})</h4>${B.filter((b) => b.status === s).map((b) => `<div class="kc" data-id="${b.id}"><b>${b.code}</b> ${esc(b.design)}<br>${b.pieces_received}/${b.pieces_ordered} pcs · ${esc(b.tailor || '')}</div>`).join('') || '<div class="muted" style="font-size:12px">Empty</div>'}</div>`).join('')}</div>
   <div class="grid">${cc('p1', 'Stock on hand per design', 'Received minus sold')}${cc('p2', 'Cost per batch', 'Fabric ₹')}</div>
   <div class="tw"><table><thead><tr><th>Batch</th><th>Design</th><th class="num">Metres</th><th class="num">Fabric cost</th><th>Tailor</th><th>Embroidery by</th><th class="num">Ordered</th><th class="num">Received</th><th>Start</th><th>Ready</th><th>Stage</th></tr></thead><tbody>
-  ${B.map((b) => `<tr class="click" data-id="${b.id}"><td><b>${b.code}</b></td><td>${esc(b.design)}</td><td class="num">${b.fabric_metres}</td><td class="num">${inr(b.fabric_cost)}</td><td>${esc(b.tailor || '')}</td><td>${esc(b.embroidery_by || '')}</td><td class="num">${b.pieces_ordered}</td><td class="num">${b.pieces_received}</td><td>${fdate(b.start_date)}</td><td>${fdate(b.ready_date)}</td><td>${STAGES[b.status] || b.status}</td></tr>`).join('') || '<tr><td colspan="11" class="empty">No batches yet.</td></tr>'}</tbody></table></div>`;
+  ${B.map((b) => `<tr class="click" data-id="${b.id}"><td><b>${b.code}</b></td><td>${esc(b.design)}</td><td class="num">${b.fabric_metres}</td><td class="num">${inr(b.fabric_cost)}</td><td>${esc(b.tailor || '')}</td><td>${esc(b.embroidery_by || '')}</td><td class="num">${b.pieces_ordered}</td><td class="num">${b.pieces_received}</td><td>${fdate(b.start_date)}</td><td>${fdate(b.ready_date)}</td><td>${STAGES[b.status] || esc(b.status)}</td></tr>`).join('') || '<tr><td colspan="11" class="empty">No batches yet.</td></tr>'}</tbody></table></div>`;
   $('#addB').onclick = () => batchForm(null, D);
   view().querySelectorAll('[data-id]').forEach((e) => (e.onclick = () => batchForm(B.find((b) => b.id == e.dataset.id), D)));
   const recv = group(B, (b) => b.design_id, (b) => b.pieces_received);
@@ -584,26 +558,41 @@ async function pTargets() {
 /* =============================================================
    SETTINGS
    ============================================================= */
+// show a temporary password once, with a copy button
+function showTemp(name, pw) {
+  drawer('Temporary password', `<p style="margin-top:0">Send this to <b>${esc(name)}</b> privately (WhatsApp/DM). It works once: they must choose their own password when they sign in.</p>
+    <div class="temp"><code id="tp">${esc(pw)}</code><button class="btn ghost sm" id="cp" type="button">Copy</button></div>
+    <p class="hint">This password is not saved anywhere you can see again. If it is lost, just reset it.</p>`, { save: false });
+  $('#cp').onclick = () => { navigator.clipboard.writeText(pw).then(() => toast('Copied'), () => toast('Select and copy it by hand', true)); };
+}
 async function pSettings() {
-  const S = await api('/settings'), admin = ME.role === 'admin';
-  const users = admin ? await api('/users') : [];
-  view().innerHTML = `<div class="grid">
-   <div class="card"><h3>Affiliate commission</h3><div class="sub">Flat amount per piece (currently ₹200 for every affiliate). Change it on each affiliate. Commission is earned when an order is Delivered.</div>
-     <label class="muted" style="display:grid;gap:4px;font-size:12px;margin:10px 0">Return window (days)<input type="number" id="rw" value="${S.return_window_days}"></label>
-     ${admin ? '<button class="btn brand" id="saveS">Save</button>' : '<span class="hint">Only admins can change settings.</span>'}</div>
+  const admin = ME.role === 'admin', users = admin ? await api('/users') : [];
+  view().innerHTML = `<div class="set">
    <div class="card"><h3>Change my password</h3><div class="sub">Signed in as ${esc(ME.email)}</div>
-     <div class="form"><label class="full">Current password<input type="password" id="pc"></label><label class="full">New password (8+ characters, letters and numbers)<input type="password" id="pn"></label></div><br><button class="btn" id="chPw">Update password</button></div>
-   ${admin ? `<div class="card"><h3>Team logins</h3><div class="sub">Admins edit everything. Team members cannot change settings, delete orders or pay out.</div>
-     <table><tbody>${users.map((u) => `<tr><td>${esc(u.name)}<br><span class="muted">${esc(u.email)}</span></td><td>${tag(u.role === 'admin' ? 'active' : 'draft', u.role)}</td><td><button class="btn ghost sm" data-pw="${u.id}">Reset password</button> ${u.email === ME.email ? '' : `<button class="btn danger sm" data-du="${u.id}">Remove</button>`}</td></tr>`).join('')}</tbody></table><br>
-     <div class="form"><label>Name<input id="un"></label><label>Email<input id="ue" type="email"></label><label>Password<input id="up" type="password"></label><label>Role<select id="ur"><option value="team">Team</option><option value="admin">Admin</option></select></label></div><br><button class="btn" id="addU">Add user</button></div>` : ''}
+     <div class="form"><label class="full">Current password<input type="password" id="pc" autocomplete="current-password"></label>
+     <label class="full">New password <span class="muted">(8+ characters, letters and numbers)</span><input type="password" id="pn" autocomplete="new-password"></label></div>
+     <button class="btn" id="chPw" style="margin-top:14px">Update password</button>
+     <p class="hint" style="margin-top:12px">Changing your password signs you out on every other phone or laptop.</p></div>
+   ${admin ? `<div class="card"><h3>Team logins</h3><div class="sub">Team members only see Tasks and Leaderboard. New or reset logins get a one-time password and must choose their own.</div>
+     <div class="ulist">${users.map((u) => `<div class="urow"><div class="uinfo"><b>${esc(u.name)}${u.id === ME.id ? ' <span class="muted">(you)</span>' : ''}</b><span class="muted">${esc(u.email)}</span></div>
+       <div class="uact">${u.must_change ? '<span class="tag t-pending">Not signed in yet</span>' : ''}${tag(u.role === 'admin' ? 'active' : 'draft', u.role === 'admin' ? 'Admin' : 'Team')}
+       ${u.id === ME.id ? '' : `<button class="btn ghost sm" data-pw="${u.id}">Reset password</button><button class="btn danger sm" data-du="${u.id}">Remove</button>`}</div></div>`).join('')}</div>
+     <div class="sect">Add a team member</div>
+     <div class="form"><label>Name<input id="un" autocomplete="off"></label><label>Email<input id="ue" type="email" autocomplete="off"></label>
+     <label>Role<select id="ur"><option value="team">Team</option><option value="admin">Admin</option></select></label></div>
+     <button class="btn" id="addU" style="margin-top:14px">Add and get password</button></div>` : ''}
   </div>`;
-  const sv = $('#saveS'); if (sv) sv.onclick = guard(async () => {
-    await api('/settings', { method: 'PUT', body: { return_window_days: +$('#rw').value } }); toast('Settings saved');
-  });
   $('#chPw').onclick = guard(async () => { await api('/password', { method: 'POST', body: { current: $('#pc').value, next: $('#pn').value } }); toast('Password updated'); $('#pc').value = $('#pn').value = ''; });
-  const au = $('#addU'); if (au) au.onclick = guard(async () => { await api('/users', { method: 'POST', body: { name: $('#un').value, email: $('#ue').value, password: $('#up').value, role: $('#ur').value } }); toast('User added'); render(); });
-  view().querySelectorAll('[data-pw]').forEach((b) => (b.onclick = () => { const u = users.find((x) => x.id == b.dataset.pw); const F = [{ k: 'password', label: 'New password for ' + u.name + ' (8+ characters)', t: 'text', full: 1 }]; drawer('Reset password', formHTML(F, {}), { saveLabel: 'Set password', onSave: async (el, close) => { await api('/users/' + u.id, { method: 'PUT', body: { name: u.name, email: u.email, password: readForm(el, F).password } }); close(); toast('Password changed'); } }); }));
-  view().querySelectorAll('[data-du]').forEach((b) => (b.onclick = guard(async () => { if (confirmDo('Remove this user?')) { await api('/users/' + b.dataset.du, { method: 'DELETE' }); render(); } })));
+  const au = $('#addU'); if (au) au.onclick = guard(async () => {
+    const name = $('#un').value.trim(), r = await api('/users', { method: 'POST', body: { name, email: $('#ue').value, role: $('#ur').value } });
+    await render(); showTemp(name, r.temp_password);
+  });
+  view().querySelectorAll('[data-pw]').forEach((b) => (b.onclick = guard(async () => {
+    const u = users.find((x) => x.id == b.dataset.pw);
+    if (!confirmDo(`Reset ${u.name}'s password? They will be signed out everywhere.`)) return;
+    const r = await api(`/users/${u.id}/reset`, { method: 'POST' }); await render(); showTemp(u.name, r.temp_password);
+  })));
+  view().querySelectorAll('[data-du]').forEach((b) => (b.onclick = guard(async () => { if (confirmDo('Remove this login? Their tasks stay but become unassigned.')) { await api('/users/' + b.dataset.du, { method: 'DELETE' }); render(); } })));
 }
 
 /* =============================================================
