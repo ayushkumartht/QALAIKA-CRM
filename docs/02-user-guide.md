@@ -18,6 +18,24 @@ To install it like an app: Android/Chrome → menu → *Install app* (or *Instal
 
 ## For the admin
 
+### Today (your desk)
+
+The first page you see. It answers "what needs me right now?" with live checks of your whole business:
+
+- **Numbers:** sales today (and vs yesterday), last 7 days, this month, month profit, orders to ship, savings.
+- **Needs your attention**, in order of importance (red first). Click any line to jump to the right page:
+  - orders still **Pending** for a day or more, or **confirmed 5+ days ago and not shipped**
+  - shipped orders with **no tracking number**
+  - designs **sold out but still Live**, or with **5 or fewer pieces left**
+  - **overdue** team tasks, and finished tasks **waiting for your approval**
+  - **affiliate commission** you still have to pay
+  - Instagram chats that **need you** (the AI stayed silent on purpose)
+  - being **behind this month's target**
+- **Quick actions:** new order, give a task, add savings, open Instagram Studio.
+- This month's target progress, best seller, and the latest orders.
+
+Team members never see this page.
+
 ### Designs: adding a dress
 
 1. **Designs → + Add design.**
@@ -34,6 +52,8 @@ A design that already has orders cannot be deleted. Set its status to **Archived
 - **Open an order** to change status, payment, size, discount, tracking number and notes. The history shows every status change.
 - **Search** by order number, customer, phone or design. Filter by status and channel.
 - **Export CSV** downloads all orders (opens correctly in Excel).
+- **Message the customer on WhatsApp:** inside an order, four ready messages (confirm order, ask for payment, shipped with tracking, ask for a photo). Click one and WhatsApp opens with the text already written for that customer. You only press send. No extra service or cost.
+- **Print invoice:** inside an order. Opens a clean one-page invoice with the Q. logo, customer, item, discount and total. Print it or save it as PDF from the print window.
 
 Order statuses: Pending → Confirmed → In production → Shipped → Delivered. Also Returned and Cancelled.
 

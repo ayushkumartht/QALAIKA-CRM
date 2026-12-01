@@ -10,6 +10,8 @@ It uses Meta's official **Instagram API with Instagram Login** (version v27.0). 
 |---|---|
 | **Growth** | Followers, reach, views, accounts engaged, interactions, engagement rate, link taps, new follows and unfollows (last 28 days). Graphs: followers over time (saved daily by the CRM), daily reach, what people do, top posts by reach. Also DM automation numbers for 30 days. |
 | **Brain** | A live map of what the system sees, thinks and does (see below). |
+| **Create** | AI writes captions, reel ideas, stories and hashtags. |
+| **Reports** | A printable/PDF report and CSV downloads. |
 | **Posts** | Latest 12 posts and reels with reach, views, likes, comments, shares, saves and engagement %. Sort by newest, reach, interactions or views. |
 | **Inbox** | All DMs and comments in one list. Reply from here. Shows how long you can still reply. |
 | **Automations** | Auto-reply rules, on/off switch, templates and a test box. |
@@ -70,9 +72,38 @@ In a comment-DM, `{username}` is replaced by the commenter's name.
 
 Templates included: price enquiry, shipping, welcome, and comment LINK → DM.
 
+## Create (AI content tools)
+
+The **Create** tab writes content in your brand voice. Pick a tool, pick a design (so it uses the real name, artform, fabric and story), choose a tone, add any hint, and press **Write it**:
+
+| Tool | You get |
+|---|---|
+| **Post captions** | 3 captions in different styles (story-led, short, question), each with a call to action and hashtags |
+| **Reel ideas** | 3 ideas with the hook, shots to film, on-screen text and caption |
+| **Story sequence** | A 5-slide story that sells softly, with sticker ideas |
+| **Hashtag sets** | Niche, medium and broad sets |
+
+Every result has a **Copy** button. Always read before posting. Needs `GROQ_API_KEY`.
+
+## Reports (print, PDF and spreadsheets)
+
+The **Reports** tab makes a clean, one-page style report you can **print or save as PDF** (button at the top right). Choose the last 7, 28 or 90 days.
+
+It contains: followers, reach, views, interactions, engagement rate, link taps, two graphs, the posts of the period with their results, DM and comment automation numbers (how many were answered automatically, by AI, and handed to a person), and the AI summary if one exists.
+
+**Download your data** (CSV, opens in Excel or Google Sheets):
+
+| File | Contains |
+|---|---|
+| Posts and results | Every synced post with reach, views, likes, comments, shares, saves |
+| Follower history | One row per day |
+| All DMs and comments | Every message in and out (up to 5000 latest). Private, keep it safe. |
+| Automation log | Every decision: what it saw, why, what it sent |
+
+> Reach, views and interactions come from Instagram's last **28 days** (that is what the sync reads). Follower history, posts and automation follow the period you choose.
 ## Brain (live neural map)
 
-The **Brain** tab is a live picture of the whole automation, in three columns:
+The **Brain** tab is a live picture of the whole automation. A summary strip on top shows messages today, the percentage handled automatically, chats waiting for you and the AI's speed. Below it, a map with three columns:
 
 | Column | Shows |
 |---|---|
@@ -80,11 +111,10 @@ The **Brain** tab is a live picture of the whole automation, in three columns:
 | **THINKS** | Your **Rules**, the **AI brain** (Groq), the **Safety check**, and the **AI analyst** |
 | **DOES** | What came out: Rule reply, Comment → DM, AI reply, **Needs you**, Held back, Report + stats |
 
-- Every circle shows how many events passed through it in the **last 24 hours**. Thicker lines are busier paths. Click a circle to read what it does.
+- Every card shows how many events passed through it in the **last 24 hours**. Thicker lines are busier paths. Click a card to read what it does. A red card means something is waiting for you.
 - A **bright dot** travels along the lines every time something **really happens**: a DM arrives, a rule or the AI answers, a chat is handed to you, or the numbers are read. Yellow means held back or handed to you, red means Instagram refused the send.
-- **Live thinking** (below the map) lists each event in three lines: **SAW** (what came in), **THOUGHT** (why: which rule matched, or what the AI decided) and **DID** (what was sent), with the time the AI took. The map refreshes every 3 seconds while the tab is open.
+- **Live thinking** (below the map, with a *Needs attention* filter) lists each event in three lines: **SAW** (what came in), **THOUGHT** (why: which rule matched, or what the AI decided) and **DID** (what was sent), with the time the AI took. The map refreshes every 3 seconds while the tab is open.
 - **Try a message** runs a pretend message through the same brain. You see the light travel and the reply it would send. **Nothing is sent and it is not counted.**
-- The soft glow and slow drifting dots are decoration. Only bright dots and the numbers are real events.
 - Records are kept for the latest ~800 events.
 ## AI (Groq)
 

@@ -2,6 +2,12 @@
 
 Newest first. Dates are all 2026-12-01 (built in one working session).
 
+## Founder tools and reports
+- **Today** desk: live numbers and a prioritised list of what needs you (pending and stuck orders, missing tracking, low or sold-out stock, overdue tasks, approvals, commission to pay, Instagram chats waiting, target pace).
+- **WhatsApp** buttons on every order (4 ready messages) and a **printable invoice**.
+- Instagram **Reports**: print / PDF report and 4 CSV downloads. **Create** tab: AI captions, reel ideas, stories, hashtags.
+- **Brain** redesigned: clean light flow map with a summary strip, node cards, arrows and a Needs-attention filter.
+
 ## Brain: live neural map
 - New **Brain** tab in Instagram Studio: a live flow graph of what the system sees, thinks and does, with pulses for real events, 24-hour counts, a live thinking feed and a safe Try-a-message dry run.
 - Every decision is now recorded in `ig_trace` with its reason.

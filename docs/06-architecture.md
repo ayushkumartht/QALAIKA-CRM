@@ -98,7 +98,7 @@ All routes are under `/api`, return JSON, need a login cookie (except login and 
 
 ### Money
 `GET /savings` · `POST /savings` · `PUT|DELETE /savings/:id`
-`GET /dashboard?days=&channel=&group=`
+`GET /dashboard?days=&channel=&group=` · `GET /founder/today`
 
 ### Team
 `GET /team/members` (all) · `GET /team/leaderboard` (all)
@@ -110,7 +110,8 @@ All routes are under `/api`, return JSON, need a login cookie (except login and 
 `GET|POST /ig/webhook` (public, signature checked)
 `GET /ig/status` · `GET /ig/connect` · `GET /ig/callback` · `POST /ig/disconnect` · `POST /ig/subscribe` · `POST /ig/sync` · `GET /ig/overview`
 `GET|POST /ig/rules` · `PUT|DELETE /ig/rules/:id` · `POST /ig/auto` · `POST /ig/test`
-`GET /ig/brain?since=` · `POST /ig/brain/try` (dry run) · `GET|PUT /ig/ai` · `GET /ig/ai/models` · `POST /ig/ai/test` · `POST /ig/ai/report` · `POST /ig/inbox/:cid/resolve`
+`GET /ig/brain?since=` · `POST /ig/brain/try` (dry run) · `GET|PUT /ig/ai` · `GET /ig/ai/models` · `POST /ig/ai/test` · `POST /ig/ai/report` · `POST /ig/inbox/:cid/resolve` · `POST /ig/ai/create`
+`GET /ig/report?days=` · `GET /ig/export/{posts,followers,messages,decisions}.csv`
 `GET /ig/inbox` · `GET /ig/inbox/:cid` · `POST /ig/inbox/:cid/reply`
 
 ## Frontend notes
