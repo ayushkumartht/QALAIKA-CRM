@@ -8,7 +8,7 @@ const who = (c) => (c.username ? '@' + c.username : 'Instagram user …' + Strin
 const bytes = (s) => new TextEncoder().encode(s || '').length;
 
 let ST = null, tab = 'growth', timer = null;
-const TABS = [['growth', 'Growth'], ['brain', 'Brain'], ['posts', 'Posts'], ['inbox', 'Inbox'], ['auto', 'Automations'], ['ai', 'AI'], ['setup', 'Setup']];
+const TABS = [['growth', 'Growth'], ['brain', 'Brain'], ['posts', 'Posts'], ['inbox', 'Inbox'], ['auto', 'Automations'], ['create', 'Create'], ['reports', 'Reports'], ['ai', 'AI'], ['setup', 'Setup']];
 const TRIG = { dm_keyword: 'DM contains a keyword', dm_welcome: 'First DM from a new person', dm_any: 'Any other DM (fallback)', comment_keyword: 'Comment on a post → send DM' };
 
 async function loadStatus() {
@@ -23,7 +23,7 @@ function render() {
   $('#tabs').querySelectorAll('a').forEach((a) => (a.onclick = () => { tab = a.dataset.k; location.hash = tab; render(); }));
   $('#title').textContent = TABS.find((t) => t[0] === tab)[1];
   setActions('');
-  const pages = { growth: pGrowth, brain: pBrain, posts: pPosts, inbox: pInbox, auto: pAuto, ai: pAI, setup: pSetup };
+  const pages = { growth: pGrowth, brain: pBrain, posts: pPosts, inbox: pInbox, auto: pAuto, create: pCreate, reports: pReports, ai: pAI, setup: pSetup };
   view().innerHTML = '<div class="empty">Loading…</div>';
   pages[tab]().catch((e) => { view().innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
 }
@@ -242,6 +242,56 @@ async function pAI() {
   });
 }
 
+/* ---------- Create (AI content tools) ---------- */
+const CR = { kind: 'caption' };
+const CKINDS = { caption: ['Post captions', '3 captions in different styles, with hashtags'], reel: ['Reel ideas', '3 reel ideas with the hook, shots and caption'], story: ['Story sequence', 'A 5-slide story that sells softly'], hashtags: ['Hashtag sets', 'Niche, medium and broad sets'] };
+async function pCreate() {
+  const [ai, designs] = await Promise.all([api('/ig/ai'), api('/designs').catch(() => [])]);
+  if (!ai.key_set) { view().innerHTML = `<div class="card" style="max-width:560px"><h3>Content tools need the AI key</h3><div class="sub">Add <code>GROQ_API_KEY</code> in Vercel and redeploy. Steps are in the AI tab.</div></div>`; return; }
+  view().innerHTML = `<div class="set"><div class="card"><h3>What do you want to make?</h3><div class="sub">Pick a tool, pick a design, add a hint if you like. The AI writes it in your brand voice.</div>
+    <div class="ckinds">${Object.entries(CKINDS).map(([k, [t, d]]) => `<button type="button" class="ckind ${CR.kind === k ? 'on' : ''}" data-k="${k}"><b>${t}</b><span>${d}</span></button>`).join('')}</div>
+    <div class="form" style="margin-top:14px"><label class="full">Design<select id="cdes"><option value="">No design (about the brand)</option>${designs.filter((d) => d.status !== 'archived').map((d) => `<option value="${d.id}">${esc(d.name)} (${inr(d.price)})</option>`).join('')}</select></label>
+      <label class="full">Tone<select id="ctone"><option value="">Brand default</option><option>playful and funny</option><option>premium and elegant</option><option>emotional, story-led</option><option>bold, streetwear energy</option><option>festive and warm</option></select></label>
+      <label class="full">Anything to add? (optional)<textarea id="ctopic" rows="3" placeholder="e.g. new drop on Friday, only 40 pieces. Mention free shipping this week."></textarea></label></div>
+    <button class="btn brand" id="cgo" style="margin-top:14px">Write it</button></div>
+    <div id="cout"><div class="card"><h3>Your ideas will appear here</h3><div class="sub">Copy anything you like. Always read it before posting.</div></div></div></div>`;
+  view().querySelectorAll('.ckind').forEach((b) => (b.onclick = () => { CR.kind = b.dataset.k; view().querySelectorAll('.ckind').forEach((x) => x.classList.toggle('on', x === b)); }));
+  $('#cgo').onclick = guard(async () => {
+    $('#cgo').disabled = true; $('#cgo').textContent = 'Writing…'; $('#cout').innerHTML = '<div class="card"><div class="muted">The AI is thinking (up to 30 seconds)…</div></div>';
+    try {
+      const r = await api('/ig/ai/create', { method: 'POST', body: { kind: CR.kind, design_id: $('#cdes').value || null, tone: $('#ctone').value, topic: $('#ctopic').value } });
+      $('#cout').innerHTML = `<div class="ideas one">${r.items.map((i) => `<div class="idea"><b>${esc(i.title)}</b><div class="cap">${esc(i.text)}</div><button class="btn ghost sm" type="button" data-copy="${esc(i.title ? i.title + '\n\n' + i.text : i.text)}">Copy</button></div>`).join('')}</div><p class="hint">Written by ${esc(r.model)}. Edit before posting.</p>`;
+      view().querySelectorAll('[data-copy]').forEach((b) => (b.onclick = () => navigator.clipboard.writeText(b.dataset.copy).then(() => toast('Copied'))));
+    } catch (e) { $('#cout').innerHTML = `<div class="card"><div class="down">${esc(e.message)}</div></div>`; } finally { $('#cgo').disabled = false; $('#cgo').textContent = 'Write it'; }
+  });
+}
+
+/* ---------- Reports (print / PDF and CSV) ---------- */
+const RP = { days: 28 };
+async function pReports() {
+  if (!ST.connected) return needConnect();
+  setActions(`<select id="rdays">${[[7, 'Last 7 days'], [28, 'Last 28 days'], [90, 'Last 90 days']].map(([v, l]) => `<option value="${v}" ${RP.days === v ? 'selected' : ''}>${l}</option>`).join('')}</select> <button class="btn brand" id="rprint">Print / Save as PDF</button>`);
+  $('#rdays').onchange = (e) => { RP.days = +e.target.value; render(); };
+  $('#rprint').onclick = () => window.print();
+  const r = await api('/ig/report?days=' + RP.days), t = r.totals || {}, p = r.profile, A = r.automation, F = r.followers;
+  const grow = F.start != null ? F.end - F.start : null, er = t.reach ? ((t.total_interactions || 0) / t.reach * 100).toFixed(1) + '%' : '–';
+  const ai = r.ai_report;
+  view().innerHTML = `
+  <div class="noprint card" style="margin-bottom:16px"><h3>Download your data</h3><div class="sub">Spreadsheets you can open in Excel or Google Sheets.</div>
+    <div class="quick"><a class="btn ghost sm" href="/api/ig/export/posts.csv">Posts and results</a><a class="btn ghost sm" href="/api/ig/export/followers.csv">Follower history</a><a class="btn ghost sm" href="/api/ig/export/messages.csv">All DMs and comments</a><a class="btn ghost sm" href="/api/ig/export/decisions.csv">Automation log</a></div></div>
+  <div class="report" id="report">
+    <div class="rhead"><div><div class="rq">Q.</div><div class="rtag">every thread narrates a story</div></div><div class="rmeta"><h2>Instagram report</h2><div>@${esc(p.username || '')} · last ${r.days} days</div><div class="muted">Made ${new Date(r.generated_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'long', year: 'numeric' })}</div></div></div>
+    <div class="kpis rk">${kpi('Followers', n(p.followers), grow == null ? 'history builds daily' : `<span class="${grow >= 0 ? 'up' : 'down'}">${grow >= 0 ? '+' : ''}${grow}</span> in this period`)}${kpi('Reach', n(t.reach), 'people, last 28 days')}${kpi('Views', n(t.views), 'last 28 days')}${kpi('Interactions', n(t.total_interactions), 'engagement ' + er)}${kpi('Accounts engaged', n(t.accounts_engaged), 'last 28 days')}${kpi('Link taps', n(t.profile_links_taps), 'bio and buttons')}</div>
+    <div class="grid rg">${cc('rp1', 'Followers over time', '')}${cc('rp2', 'Daily reach', '')}</div>
+    <h3 class="rh">Posts in this period</h3>
+    ${r.posts.length ? `<table class="rt"><thead><tr><th>Date</th><th>Post</th><th class="num">Reach</th><th class="num">Views</th><th class="num">Likes</th><th class="num">Comments</th><th class="num">Shares</th><th class="num">Saves</th></tr></thead><tbody>${r.posts.map((m) => `<tr><td>${fdate(m.timestamp)}</td><td>${esc(m.type || '')}: ${esc((m.caption || 'No caption').slice(0, 60))}</td><td class="num">${n(m.reach)}</td><td class="num">${n(m.views)}</td><td class="num">${n(m.likes)}</td><td class="num">${n(m.comments)}</td><td class="num">${n(m.shares)}</td><td class="num">${n(m.saved)}</td></tr>`).join('')}</tbody></table>` : '<div class="muted">No posts in this period.</div>'}
+    <h3 class="rh">DM and comment automation</h3>
+    <div class="kpis rk">${kpi('Messages received', A.received, A.dms + ' DMs, ' + A.comments + ' comments')}${kpi('Answered automatically', A.auto_replies, A.handled_pct == null ? '' : A.handled_pct + '% of messages')}${kpi('By AI', A.ai_replies, '')}${kpi('Handed to a person', A.handed_to_you, 'AI was not sure')}</div>
+    ${ai ? `<h3 class="rh">AI summary</h3><p><b>${esc(ai.headline || '')}</b>${ai.score ? ` (score ${esc(ai.score)}/10)` : ''}</p><div class="aicols"><div><h4>What worked</h4><ul>${li(ai.what_worked)}</ul></div><div><h4>What to fix</h4><ul>${li(ai.what_to_fix)}</ul></div></div><h4>Next 7 days</h4><ol>${li(ai.next_7_days)}</ol>` : ''}
+    <div class="rfoot">Reach, views and interactions come from Instagram's last 28 days. Follower history and automation use the period chosen. Instagram data can be up to 48 hours behind. Last synced ${new Date(r.synced_at).toLocaleString('en-IN')}.</div></div>`;
+  mk('rp1', 'line', F.history.map((s) => fdate(s.date)), [{ label: 'Followers', data: F.history.map((s) => s.followers), fill: true }]);
+  mk('rp2', 'line', r.daily_reach.map((x) => fdate(x.date)), [{ label: 'Reach', data: r.daily_reach.map((x) => x.value), fill: true }]);
+}
 /* ---------- Setup ---------- */
 async function pSetup() {
   await loadStatus();

@@ -363,6 +363,45 @@ module.exports = function instagram({ q, ok, bad, wrap, userError, text, adminOn
     app.post('/api/ig/ai/report', wrap(async (req, res) => ok(res, await makeReport())));
     app.post('/api/ig/inbox/:cid/resolve', wrap((req, res) => { q.run('UPDATE ig_contacts SET needs_human=0 WHERE id=?', req.params.cid); ok(res, { ok: true }); }));
 
+    /* ---------- Reports and exports ---------- */
+    // Report for printing / PDF: numbers for the last N days (insights come from the last sync, which covers 28 days)
+    app.get('/api/ig/report', wrap((req, res) => {
+      const days = [7, 14, 28, 30, 90].includes(+req.query.days) ? +req.query.days : 28, c = kvGet('cache');
+      if (!c) throw userError('Connect Instagram and press Sync first');
+      const from = new Date(Date.now() - days * DAY), fromIso = from.toISOString(), fromDay = fromIso.slice(0, 10);
+      const snaps = q.all('SELECT date, followers FROM ig_snapshots WHERE date >= ? ORDER BY date', fromDay);
+      const cnt = (w) => q.get(`SELECT COUNT(*) n FROM ig_messages WHERE at > ? AND ${w}`, fromIso).n;
+      const byRoute = Object.fromEntries(q.all('SELECT route, COUNT(*) n FROM ig_trace WHERE at > ? GROUP BY route', fromIso).map((r) => [r.route, r.n]));
+      const posts = (c.media || []).filter((m) => m.timestamp >= fromIso).sort((a, b) => (b.reach || 0) - (a.reach || 0));
+      const auto = (byRoute.rule_reply || 0) + (byRoute.welcome_reply || 0) + (byRoute.ai_reply || 0) + (byRoute.comment_dm || 0), received = cnt("direction='in' AND kind='dm'") + cnt("direction='in' AND kind='comment'");
+      ok(res, {
+        days, generated_at: new Date().toISOString(), synced_at: c.synced_at, profile: c.profile, insights_window_days: 28, totals: c.totals, follows: c.follows, daily_reach: (c.reachDaily || []).filter((r) => r.date >= fromDay),
+        followers: { start: snaps[0] ? snaps[0].followers : null, end: c.profile.followers, history: snaps }, posts,
+        automation: { received, dms: cnt("direction='in' AND kind='dm'"), comments: cnt("direction='in' AND kind='comment'"), auto_replies: auto, ai_replies: byRoute.ai_reply || 0, handed_to_you: (byRoute.ai_handoff || 0) + (byRoute.ai_cap || 0) + (byRoute.ai_error || 0), handled_pct: received ? Math.round(auto / received * 100) : null },
+        ai_report: kvGet('ai_report'),
+      });
+    }));
+    const csvCell = (v) => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; };
+    const sendCsv = (res, name, head, rows) => {
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8'); res.setHeader('Content-Disposition', `attachment; filename="${name}-${new Date().toISOString().slice(0, 10)}.csv"`);
+      res.send('﻿' + [head, ...rows].map((r) => r.map(csvCell).join(',')).join('\n'));
+    };
+    app.get('/api/ig/export/posts.csv', wrap((req, res) => {
+      const m = (kvGet('cache') || {}).media || [];
+      sendCsv(res, 'instagram-posts', ['Date', 'Type', 'Caption', 'Link', 'Reach', 'Views', 'Likes', 'Comments', 'Shares', 'Saves', 'Interactions'], m.map((p) => [String(p.timestamp).slice(0, 10), p.type, p.caption, p.permalink, p.reach, p.views, p.likes, p.comments, p.shares, p.saved, p.interactions]));
+    }));
+    app.get('/api/ig/export/followers.csv', wrap((req, res) => sendCsv(res, 'instagram-followers', ['Date', 'Followers', 'Following', 'Posts'], q.all('SELECT * FROM ig_snapshots ORDER BY date').map((r) => [r.date, r.followers, r.follows, r.media_count]))));
+    app.get('/api/ig/export/messages.csv', wrap((req, res) => sendCsv(res, 'instagram-messages', ['Time', 'Person', 'Direction', 'Type', 'Message', 'Status'],
+      q.all('SELECT m.*, c.username FROM ig_messages m LEFT JOIN ig_contacts c ON c.id=m.contact_id ORDER BY m.at DESC LIMIT 5000').map((m) => [m.at, m.username ? '@' + m.username : m.contact_id, m.direction === 'in' ? 'received' : 'sent', m.kind, m.text, m.status]))));
+    app.get('/api/ig/export/decisions.csv', wrap((req, res) => sendCsv(res, 'instagram-automation-log', ['Time', 'Kind', 'What it saw', 'Route', 'Why', 'What it sent', 'Ms', 'Status'],
+      q.all('SELECT * FROM ig_trace ORDER BY id DESC LIMIT 5000').map((t) => [t.at, t.kind, t.input, t.route, t.detail, t.output, t.ms, t.status]))));
+    // AI content tools (captions, reels, stories, hashtags)
+    app.post('/api/ig/ai/create', wrap(async (req, res) => {
+      const b = req.body || {}, d = b.design_id ? q.get('SELECT * FROM designs WHERE id=?', b.design_id) : null;
+      const items = await ai.create({ kind: String(b.kind || ''), design: d, topic: text(b.topic, 500), tone: text(b.tone, 100) });
+      ok(res, { items, model: ai.settings().model });
+    }));
+
     /* ---------- Brain: live map of what the system sees, thinks and does ---------- */
     app.get('/api/ig/brain', wrap((req, res) => {
       const since = Math.max(0, parseInt(req.query.since, 10) || 0), day = new Date(Date.now() - DAY).toISOString(), hour = new Date(Date.now() - 36e5).toISOString();

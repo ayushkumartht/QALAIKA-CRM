@@ -102,5 +102,25 @@ Return ONLY JSON with these keys:
     return parseJson(await groq([{ role: 'system', content: sys }, { role: 'user', content: JSON.stringify(data) }], { json: true, max: 4500, model: s.model }));
   }
 
-  return { configured, settings, groq, models, dmReply, report, todayCount, contactCount, DEFAULT_MODEL, save: (v) => kvSet('ai', v) };
+  /* ---------- content tools: captions, reels, stories, hashtags ---------- */
+  const KINDS = {
+    caption: 'Write 3 different Instagram post captions (each different in style: story-led, short and punchy, question-led). Each ends with a clear call to action (DM us / comment LINK / shop link in bio). 3 to 6 relevant hashtags at the end of each.',
+    reel: 'Write 3 reel ideas. For each: "title" = the hook (first 2 seconds, one line), "text" = 4 to 6 short lines: shots to film, on-screen text, and a caption with hashtags. Use simple things a small brand can shoot on a phone.',
+    story: 'Write one 5-slide Instagram Story sequence that sells softly. "items" has 5 entries, one per slide: "title" = slide goal, "text" = what to show, the words on screen, and a sticker idea (poll, question, link).',
+    hashtags: 'Write 3 hashtag sets for this product: "niche" (8 tags, very specific to the art form and style), "medium" (8 tags) and "broad" (6 tags). Put the set name in "title" and the tags separated by spaces in "text". Do not use banned or spammy tags.',
+  };
+  async function create({ kind, design, topic, tone }) {
+    if (!KINDS[kind]) throw userError('Choose what to create');
+    const s = settings();
+    const sys = `You are the content writer for Qalaika, an Indian streetwear brand that puts Indian artforms and embroidery on modern clothes. Tagline: "every thread narrates a story". Audience: Gen Z in India. Voice: warm, cultural, confident, never cringe. ${tone ? 'Tone for this task: ' + tone + '.' : ''} Write in English with light Hinglish where natural. Use only the facts given. Never invent prices, offers, discounts or stock.
+${KINDS[kind]}
+Return ONLY JSON: {"items":[{"title":string,"text":string}]}.`;
+    const product = design ? `Product: ${design.name}. Category: ${design.category || ''}. Artform: ${design.artform || ''} from ${design.origin || ''}. Fabric: ${design.fabric || ''}. Colours: ${design.colours || ''}. Price: Rs ${design.price}. Story: ${design.story || ''}` : 'Product: (none chosen, write for the brand in general)';
+    const out = parseJson(await groq([{ role: 'system', content: sys }, { role: 'user', content: `${product}\nBrand notes: ${s.brand || '-'}\nExtra brief from the founder: ${topic || '-'}` }], { json: true, max: 3500, model: s.model }));
+    const items = (Array.isArray(out.items) ? out.items : []).map((i) => ({ title: String(i.title || '').slice(0, 200), text: String(i.text || '').slice(0, 2000) })).filter((i) => i.text);
+    if (!items.length) throw userError('The AI gave no ideas. Try again.');
+    return items;
+  }
+
+  return { configured, settings, groq, models, dmReply, report, create, todayCount, contactCount, DEFAULT_MODEL, save: (v) => kvSet('ai', v) };
 };
