@@ -238,3 +238,100 @@ async function pDashboard() {
   mk('c8', 'bar', d.targets.map((t) => fmonth(t.label)), [{ label: 'Actual units', data: d.targets.map((t) => t.actual) }, { label: 'Target units', data: d.targets.map((t) => t.target), type: 'line', borderColor: '#2b1416', backgroundColor: '#2b1416', pointRadius: 3 }]);
 }
 
+/* =============================================================
+   ORDERS
+   ============================================================= */
+const OF = { q: '', status: 'all', channel: 'all' };
+let ORD = [];
+async function pOrders() {
+  setActions('<button class="btn brand" id="newOrder">+ New order</button>');
+  ORD = await api('/orders');
+  view().innerHTML = `
+  <div class="bar"><input class="grow" id="oq" placeholder="Search order ID, customer, phone, design" value="${esc(OF.q)}">
+    <select id="os"><option value="all">All statuses</option>${Object.entries(STATUS).map(([v, l]) => `<option value="${v}" ${OF.status === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    <select id="oc"><option value="all">All channels</option>${Object.entries(CHANNEL).map(([v, l]) => `<option value="${v}" ${OF.channel === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    <a class="btn ghost" href="/api/orders.csv">Export CSV</a></div>
+  <div class="grid">${cc('o1', 'Orders per day', 'Last 30 days')}${cc('o2', 'Status breakdown', '')}${cc('o3', 'COD vs prepaid', '')}</div>
+  <div class="tw"><table><thead><tr><th>Order</th><th>Date</th><th>Customer</th><th>Design</th><th>Size</th><th class="num">Qty</th><th class="num">Revenue</th><th>Channel</th><th>Affiliate</th><th class="num">Commission</th><th>Status</th><th>Payment</th></tr></thead><tbody id="ob"></tbody></table></div>`;
+  $('#newOrder').onclick = () => orderForm();
+  $('#oq').oninput = (e) => { OF.q = e.target.value; drawOrders(); };
+  $('#os').onchange = (e) => { OF.status = e.target.value; drawOrders(); };
+  $('#oc').onchange = (e) => { OF.channel = e.target.value; drawOrders(); };
+  drawOrders();
+  const cut = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
+  const byDay = group(ORD.filter((o) => o.order_date >= cut), (o) => o.order_date, () => 1);
+  const days = Object.keys(byDay).sort();
+  mk('o1', 'bar', days.map(fdate), [{ label: 'Orders', data: days.map((d) => byDay[d]) }]);
+  mk('o2', 'doughnut', Object.values(STATUS), [{ data: Object.keys(STATUS).map((s) => ORD.filter((o) => o.status === s).length) }]);
+  mk('o3', 'doughnut', ['COD', 'Prepaid', 'Pending'], [{ data: [ORD.filter((o) => o.payment === 'cod').length, ORD.filter((o) => o.payment.startsWith('paid')).length, ORD.filter((o) => o.payment === 'pending').length] }]);
+}
+function drawOrders() {
+  const q = OF.q.toLowerCase();
+  const rows = ORD.filter((o) => (OF.status === 'all' || o.status === OF.status) && (OF.channel === 'all' || o.channel === OF.channel)
+    && (!q || [o.code, o.customer, o.phone, o.design].join(' ').toLowerCase().includes(q)));
+  $('#ob').innerHTML = rows.map((o) => `<tr class="click" data-id="${o.id}"><td><b>${o.code}</b></td><td>${fdate(o.order_date)}</td><td>${esc(o.customer)}</td><td>${esc(o.design)}</td><td>${o.size}</td><td class="num">${o.qty}</td><td class="num">${inr(o.revenue)}</td><td>${CHANNEL[o.channel] || o.channel}</td><td>${esc(o.affiliate || '-')}</td><td class="num">${o.affiliate ? inr(o.commission) : '-'}</td><td>${tag(o.status)}</td><td>${PAYMENT[o.payment] || o.payment}</td></tr>`).join('')
+    || '<tr><td colspan="12" class="empty">No orders match.</td></tr>';
+  $('#ob').querySelectorAll('tr.click').forEach((tr) => (tr.onclick = guard(() => orderDetail(tr.dataset.id))));
+}
+async function orderDetail(id) {
+  const o = await api('/orders/' + id);
+  const F = [
+    { k: 'status', label: 'Status', t: 'select', opts: STATUS }, { k: 'payment', label: 'Payment', t: 'select', opts: PAYMENT },
+    { k: 'size', label: 'Size', t: 'select', opts: SIZES }, { k: 'discount', label: 'Discount ₹', t: 'number' },
+    { k: 'tracking_no', label: 'Tracking no.', full: 1 }, { k: 'notes', label: 'Notes', t: 'textarea', full: 1 },
+  ];
+  drawer(`${o.code}`, `
+    <p style="margin-top:0"><b>${esc(o.customer)}</b> · ${esc(o.phone)} · ${esc(o.city || '')}<br>
+    ${esc(o.design)} (${o.design_code}) × ${o.qty}, size ${o.size}<br>
+    Price ${inr(o.price)} · Discount ${inr(o.discount)} · <b>Revenue ${inr(o.revenue)}</b><br>
+    Channel ${CHANNEL[o.channel]}${o.affiliate ? ` · ${esc(o.affiliate)} gets ${inr(o.commission_flat)} per piece = ${inr(o.commission)}` : ''}<br>
+    Net ${inr(o.net_revenue)} · Profit ${inr(o.profit)}</p>
+    ${formHTML(F, o)}
+    <div class="sect" style="margin-top:20px">History</div>
+    <ul class="tl">${o.events.map((e) => `<li>${tag(e.status)} <span class="muted">${new Date(e.at.replace(' ', 'T') + 'Z').toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span></li>`).join('')}</ul>`,
+    {
+      extra: ME.role === 'admin' ? '<button class="btn danger" data-d style="margin-right:auto" type="button">Delete</button>' : '',
+      onSave: async (el, close) => { await api('/orders/' + id, { method: 'PUT', body: readForm(el, F) }); close(); toast('Order updated'); render(); },
+    });
+  const del = $('[data-d]'); if (del) del.onclick = guard(async () => { if (confirmDo('Delete this order permanently?')) { await api('/orders/' + id, { method: 'DELETE' }); document.querySelector('.overlay').remove(); toast('Deleted'); render(); } });
+}
+async function orderForm() {
+  const [designs, affs, custs] = await Promise.all([api('/designs'), api('/affiliates'), api('/customers')]);
+  const live = designs.filter((d) => d.status === 'live' || d.status === 'draft');
+  const F = [
+    { k: 'phone', label: 'Phone *', req: 1, ph: '10 digit number' }, { k: 'customer_name', label: 'Customer name *', req: 1 },
+    { k: 'city', label: 'City', def: 'Mumbai' }, { k: 'instagram', label: 'Instagram' },
+    { k: 'design_id', label: 'Design *', t: 'select', opts: live.map((d) => [d.id, `${d.name} (${inr(d.price)})`]) },
+    { k: 'size', label: 'Size', t: 'select', opts: SIZES, def: 'M' }, { k: 'qty', label: 'Quantity', t: 'number', def: 1 },
+    { k: 'order_date', label: 'Order date', t: 'date', def: new Date().toISOString().slice(0, 10) },
+    { k: 'channel', label: 'Channel', t: 'select', opts: CHANNEL },
+    { k: 'affiliate_id', label: 'Affiliate', t: 'select', opts: [['', 'No affiliate'], ...affs.filter((a) => a.status === 'active').map((a) => [a.id, `${a.name} (${a.city}, ₹${a.commission_flat}/piece)`])] },
+    { k: 'discount', label: 'Discount ₹', t: 'number', def: 0 }, { k: 'payment', label: 'Payment', t: 'select', opts: PAYMENT },
+    { k: 'status', label: 'Status', t: 'select', opts: STATUS }, { k: 'notes', label: 'Notes', t: 'textarea', full: 1 },
+  ];
+  const dr = drawer('New order', formHTML(F, {}) + '<div class="total" id="ototal" style="margin-top:12px"></div>', {
+    saveLabel: 'Create order',
+    onSave: async (el, close) => {
+      const b = readForm(el, F); if (!b.phone || b.phone.replace(/\D/g, '').length < 10) throw new Error('Enter a 10 digit phone number');
+      await api('/orders', { method: 'POST', body: b }); close(); toast('Order created'); render();
+    },
+  });
+  const el = dr.el, g = (n) => el.querySelector(`[name="${n}"]`);
+  const calc = () => {
+    const d = designs.find((x) => x.id == g('design_id').value); if (!d) return;
+    const qty = Math.max(1, +g('qty').value || 1), disc = +g('discount').value || 0, a = affs.find((x) => x.id == g('affiliate_id').value);
+    const rev = d.price * qty - disc, comm = a ? a.commission_flat * qty : 0;
+    el.querySelector('#ototal').innerHTML = `<span>Revenue <b>${inr(rev)}</b></span><span>Affiliate commission <b>${inr(comm)}</b></span><span>Net <b>${inr(rev - comm)}</b></span>`;
+  };
+  const designSel = g('design_id');
+  const syncSizes = () => { const d = designs.find((x) => x.id == designSel.value); const sz = (d?.sizes || SIZES.join(',')).split(',').map((s) => s.trim()).filter(Boolean); g('size').innerHTML = sz.map((s) => `<option ${s === 'M' ? 'selected' : ''}>${s}</option>`).join(''); };
+  designSel.onchange = () => { syncSizes(); calc(); }; syncSizes();
+  ['qty', 'discount', 'affiliate_id'].forEach((n) => (g(n).oninput = g(n).onchange = calc));
+  g('affiliate_id').addEventListener('change', () => { if (g('affiliate_id').value) g('channel').value = 'affiliate'; });
+  g('phone').addEventListener('input', () => {
+    const p = g('phone').value.replace(/\D/g, '').slice(-10), c = custs.find((x) => x.phone === p);
+    if (c) { g('customer_name').value = c.name; g('city').value = c.city || ''; g('instagram').value = c.instagram || ''; toast('Existing customer found'); }
+  });
+  calc();
+}
+
