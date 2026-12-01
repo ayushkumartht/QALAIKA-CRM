@@ -10,7 +10,14 @@ const app = express();
 // On Netlify the function path is prefixed; strip it so routes match.
 const FN_PREFIX = '/.netlify/functions/api';
 app.use((req, res, next) => { if (req.url.startsWith(FN_PREFIX)) req.url = req.url.slice(FN_PREFIX.length) || '/'; next(); });
-app.use(express.json({ limit: '2mb' }));
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  if (req.url.startsWith('/api')) res.setHeader('Cache-Control', 'no-store');
+  next();
+});
+app.use(express.json({ limit: '1mb' }));
 
 // Load the database before each request; save it before answering if the request changed anything.
 app.use(async (req, res, next) => {
@@ -55,22 +62,36 @@ const cookieOf = (req, name) => {
   return m ? decodeURIComponent(m.split('=')[1]) : null;
 };
 const secureFlag = (req) => (req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '');
+// Brute-force protection: 5 wrong passwords lock that email + device for 15 minutes.
+const attempts = new Map();
+const DUMMY_HASH = hashPw('not-a-real-password');
 app.post('/api/login', wrap((req, res) => {
   const { email, password } = req.body || {};
-  const u = q.get('SELECT * FROM users WHERE email = ?', String(email || '').toLowerCase().trim());
-  if (!u || !verify(String(password || ''), u.password)) return bad(res, 'Wrong email or password', 401);
+  const mail = String(email || '').toLowerCase().trim();
+  const key = (req.headers['x-nf-client-connection-ip'] || req.headers['x-forwarded-for'] || req.ip || '') + '|' + mail;
+  const a = attempts.get(key);
+  if (a && a.until > Date.now()) return bad(res, 'Too many wrong attempts. Try again in 15 minutes.', 429);
+  const u = q.get('SELECT * FROM users WHERE email = ?', mail);
+  const good = verify(String(password || ''), u ? u.password : DUMMY_HASH);
+  if (!u || !good) {
+    const n = (a && !(a.until && a.until <= Date.now()) ? a.n : 0) + 1;
+    attempts.set(key, n >= 5 ? { n: 0, until: Date.now() + 15 * 60 * 1000 } : { n, until: 0 });
+    return bad(res, 'Wrong email or password', 401);
+  }
+  attempts.delete(key);
   res.setHeader('Set-Cookie', `qs=${makeToken(u.id)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${60 * 60 * 24 * 7}${secureFlag(req)}`);
-  ok(res, { name: u.name, email: u.email, role: u.role });
-}));
-app.post('/api/logout', (req, res) => {
+  ok(res, { name: u.name, email: u.email, role: u.role, must_change: !!u.must_change });
+}));app.post('/api/logout', (req, res) => {
   res.setHeader('Set-Cookie', 'qs=; Path=/; Max-Age=0');
   ok(res, { ok: true });
 });
 app.use('/api', wrap((req, res, next) => {
   const d = readToken(cookieOf(req, 'qs'));
-  const u = d && q.get('SELECT id,name,email,role FROM users WHERE id=?', d.id);
+  const u = d && q.get('SELECT id,name,email,role,must_change FROM users WHERE id=?', d.id);
   if (!u) return bad(res, 'Please log in', 401);
   req.user = u;
+  const p = req.originalUrl.split('?')[0];
+  if (u.must_change && p !== '/api/me' && p !== '/api/password') return res.status(403).json({ error: 'Please set a new password first', must_change: true });
   next();
 }));
 // Team members only get tasks, the leaderboard, their password and read-only settings.
@@ -81,7 +102,7 @@ app.use('/api', (req, res, next) => {
   if (TEAM_OK.some((r) => r.test(p)) && (p !== '/api/settings' || req.method === 'GET')) return next();
   bad(res, 'Not allowed for your role', 403);
 });const adminOnly = (req, res, next) => (req.user.role === 'admin' ? next() : bad(res, 'Admin only', 403));
-app.get('/api/me', (req, res) => ok(res, req.user));
+app.get('/api/me', (req, res) => ok(res, { ...req.user, must_change: !!req.user.must_change }));
 
 /* ---------- uploads (images are kept in storage: local folder or Netlify Blobs) ---------- */
 const MIME = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif' };
@@ -363,8 +384,8 @@ app.put('/api/settings', adminOnly, wrap((req, res) => {
 app.get('/api/users', adminOnly, wrap((req, res) => ok(res, q.all('SELECT id,name,email,role FROM users'))));
 app.post('/api/users', adminOnly, wrap((req, res) => {
   const { name, email, password, role } = req.body || {};
-  if (!name || !email || !password || password.length < 6) return bad(res, 'Name, email and a password of 6+ characters are required');
-  try { q.run('INSERT INTO users (name,email,password,role) VALUES (?,?,?,?)', name, email.toLowerCase().trim(), hash(password), role === 'admin' ? 'admin' : 'team'); ok(res, { ok: true }); }
+  if (!name || !email || !password || password.length < 8) return bad(res, 'Name, email and a password of 8+ characters are required');
+  try { q.run('INSERT INTO users (name,email,password,role,must_change) VALUES (?,?,?,?,1)', name, email.toLowerCase().trim(), hash(password), role === 'admin' ? 'admin' : 'team'); ok(res, { ok: true }); }
   catch (e) { bad(res, 'Email already exists'); }
 }));
 app.delete('/api/users/:id', adminOnly, wrap((req, res) => {
@@ -372,13 +393,14 @@ app.delete('/api/users/:id', adminOnly, wrap((req, res) => {
   q.run('DELETE FROM users WHERE id=?', req.params.id); ok(res, { ok: true });
 }));
 app.post('/api/password', wrap((req, res) => {
-  const u = q.get('SELECT * FROM users WHERE id=?', req.user.id);
+  const u = q.get('SELECT * FROM users WHERE id=?', req.user.id), next = String(req.body.next || '');
   if (!verify(String(req.body.current || ''), u.password)) return bad(res, 'Current password is wrong');
-  if (String(req.body.next || '').length < 6) return bad(res, 'New password must be 6+ characters');
-  q.run('UPDATE users SET password=? WHERE id=?', hash(req.body.next), u.id);
+  if (next.length < 8) return bad(res, 'New password must be 8+ characters');
+  if (!/[A-Za-z]/.test(next) || !/[0-9]/.test(next)) return bad(res, 'Use letters and numbers in the password');
+  if (next === String(req.body.current)) return bad(res, 'Choose a different password');
+  q.run('UPDATE users SET password=?, must_change=0 WHERE id=?', hash(next), u.id);
   ok(res, { ok: true });
 }));
-
 /* ---------- dashboard analytics ---------- */
 function rangeOrders(all, from, to, channel) {
   return all.filter((o) => o.order_date >= from && o.order_date <= to && (channel === 'all' || o.channel === channel));
@@ -549,7 +571,7 @@ app.put('/api/users/:id', adminOnly, wrap((req, res) => {
   if (!u) return bad(res, 'Not found', 404);
   try {
     q.run('UPDATE users SET name=?, email=? WHERE id=?', b.name || u.name, (b.email || u.email).toLowerCase().trim(), u.id);
-    if (b.password) { if (String(b.password).length < 6) return bad(res, 'Password must be 6+ characters'); q.run('UPDATE users SET password=? WHERE id=?', hash(b.password), u.id); }
+    if (b.password) { if (String(b.password).length < 8) return bad(res, 'Password must be 8+ characters'); q.run('UPDATE users SET password=?, must_change=1 WHERE id=?', hash(b.password), u.id); }
     ok(res, { ok: true });
   } catch (e) { bad(res, 'Email already exists'); }
 }));

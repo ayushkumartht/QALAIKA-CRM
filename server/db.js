@@ -89,6 +89,8 @@ function prepareDb() {
   db.run('PRAGMA foreign_keys = ON');
   db.exec(SCHEMA);
   for (const m of MIGRATIONS) { try { db.exec(m); } catch (e) { /* column exists */ } }
+  // everyone must pick their own password on first login (runs once, when the column is added)
+  try { db.exec('ALTER TABLE users ADD COLUMN must_change INTEGER DEFAULT 0'); db.exec('UPDATE users SET must_change = 1'); dirty = true; } catch (e) { /* column exists */ }
 }
 
 async function openFresh() {
@@ -102,7 +104,7 @@ async function openFresh() {
     const starter = firstExisting([path.join(__dirname, 'starter.sqlite'), path.join(ROOT, 'server/starter.sqlite'), path.join(process.cwd(), 'server/starter.sqlite')]);
     db = starter ? new SQL.Database(new Uint8Array(fs.readFileSync(starter))) : new SQL.Database();
     prepareDb();
-    if (!q.get('SELECT id FROM users LIMIT 1')) q.run('INSERT INTO users (name,email,password,role) VALUES (?,?,?,?)', 'Qalaika Admin', 'admin@qalaika.com', hashPw('qalaika123'), 'admin');
+    if (!q.get('SELECT id FROM users LIMIT 1')) q.run('INSERT INTO users (name,email,password,role,must_change) VALUES (?,?,?,?,1)', 'Qalaika Admin', 'admin@qalaika.com', hashPw('qalaika123'), 'admin');
     dirty = true;
     await persist();
   }
