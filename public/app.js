@@ -335,3 +335,108 @@ async function orderForm() {
   calc();
 }
 
+/* =============================================================
+   DESIGNS (with drag & drop images)
+   ============================================================= */
+let DES = [];
+async function pDesigns() {
+  setActions('<button class="btn brand" id="addD">+ Add design</button>');
+  DES = await api('/designs');
+  view().innerHTML = `
+  <div class="dgrid">${DES.map((d) => `<div class="dcard" data-id="${d.id}">
+    <div class="dimg ${d.cover ? '' : 'ph linen'}" ${d.cover ? `style="background-image:url('${d.cover}')"` : ''}>${d.cover ? '' : 'Open this design<br>to add photos'}</div>
+    <div class="dbody"><b>${esc(d.name)}</b>
+      <span class="muted">${esc([d.artform, d.origin, d.category].filter(Boolean).join(' · ') || 'Add details')}</span>
+      <span>${inr(d.price)} <span class="muted">· margin ${inr(d.margin)}</span></span>
+      ${d.batch_size ? `<div class="meter"><i style="width:${d.stock_left / d.batch_size * 100}%"></i></div>` : ''}
+      <span class="muted">${d.batch_size ? `${d.stock_left} of ${d.batch_size} left · ` : ''}${d.units_sold} sold</span>
+      <span>${tag(d.status, DSTATUS[d.status])} ${d.on_instagram ? '<span class="muted">Instagram ✓</span>' : ''}</span></div></div>`).join('') || '<div class="empty">No designs yet. Add your first one.</div>'}</div>
+  <div class="grid">${cc('d1', 'Units sold per design', '')}${cc('d2', 'Revenue per design', '')}${cc('d3', 'Revenue by artform', '')}${cc('d4', 'Sales by size', 'Which sizes to stitch more of')}</div>`;
+  $('#addD').onclick = () => designForm();
+  view().querySelectorAll('.dcard').forEach((c) => (c.onclick = () => designForm(+c.dataset.id)));
+  const n = DES.map((d) => d.name);
+  mk('d1', 'bar', n, [{ label: 'Units', data: DES.map((d) => d.units_sold) }], { h: 1 });
+  mk('d2', 'bar', n, [{ label: 'Revenue ₹', data: DES.map((d) => d.revenue), backgroundColor: '#d08f91' }], { h: 1 });
+  const art = group(DES, (d) => d.artform || 'Other', (d) => d.revenue);
+  mk('d3', 'doughnut', Object.keys(art), [{ data: Object.values(art) }]);
+  const o = await api('/orders'); const sz = group(o.filter((x) => x.counted), (x) => x.size, (x) => x.qty);
+  mk('d4', 'bar', SIZES, [{ label: 'Units', data: SIZES.map((s) => sz[s] || 0), backgroundColor: '#c9b2ae' }]);
+}
+const DFIELDS = [
+  { t: 'section', label: 'Basics' },
+  { k: 'name', label: 'Design name *', req: 1, full: 1 },
+  { k: 'category', label: 'Category', t: 'select', opts: ['Oversized tee', 'Shirt', 'Jacket', 'Co-ord', 'Kurta-shirt', 'Dress', 'Hoodie', 'Other'] },
+  { k: 'status', label: 'Status', t: 'select', opts: DSTATUS, def: 'draft' },
+  { k: 'artform', label: 'Artform', ph: 'Chikankari, Madhubani, Warli…' }, { k: 'origin', label: 'Artform origin (state)' },
+  { k: 'story', label: 'Story line (shown on website)', t: 'textarea', full: 1 },
+  { t: 'section', label: 'Details' },
+  { k: 'fabric', label: 'Fabric' }, { k: 'colours', label: 'Colours', ph: 'Black, Cream' },
+  { k: 'sizes', label: 'Sizes available', def: 'S,M,L,XL', ph: 'S,M,L,XL' }, { k: 'batch_size', label: 'Drop / batch size', t: 'number', def: 0 },
+  { k: 'launch_date', label: 'Launch date', t: 'date' }, { k: 'price', label: 'Selling price ₹', t: 'number', def: 0 },
+  { k: 'on_instagram', label: 'Posted on Instagram', t: 'check' }, { k: 'instagram_url', label: 'Instagram post link', full: 1 },
+  { t: 'section', label: 'Cost per piece ₹' },
+  { k: 'cost_fabric', label: 'Fabric', t: 'number', def: 0 }, { k: 'cost_embroidery', label: 'Embroidery / artwork', t: 'number', def: 0 },
+  { k: 'cost_tailoring', label: 'Tailoring', t: 'number', def: 0 }, { k: 'cost_packaging', label: 'Labels, trims, packaging', t: 'number', def: 0 },
+  { k: 'cost_shipping', label: 'Shipping', t: 'number', def: 0 }, { k: 'cost_buffer', label: 'Returns / COD buffer', t: 'number', def: 0 },
+  { k: 'notes', label: 'Internal notes', t: 'textarea', full: 1 },
+];
+async function designForm(id) {
+  let d = id ? await api('/designs/' + id) : {};
+  let queue = []; // files waiting for a new design
+  const body = `<div class="sect" style="margin-top:0">Images</div>
+    <div class="drop" id="drop"><b>Drag and drop images here</b><br>or click to choose. JPG, PNG, WEBP. First image is the cover.</div>
+    <input type="file" id="pick" accept="image/*" multiple hidden>
+    <div class="thumbs" id="thumbs"></div>
+    <div style="height:14px"></div>${formHTML(DFIELDS, d)}
+    <div class="total" id="dtotal" style="margin-top:12px"></div>`;
+  const dr = drawer(id ? 'Edit design · ' + d.code : 'Add design', body, {
+    wide: true, saveLabel: id ? 'Save changes' : 'Create design',
+    extra: id ? '<button class="btn danger" data-del style="margin-right:auto" type="button">Delete</button>' : '',
+    onSave: async (el, close) => {
+      const b = readForm(el, DFIELDS); if (!b.name) throw new Error('Design name is required');
+      const saved = await api(id ? '/designs/' + id : '/designs', { method: id ? 'PUT' : 'POST', body: b });
+      for (const f of !id ? queue : []) { const fd = new FormData(); fd.append('images', f); await api(`/designs/${saved.id}/images`, { method: 'POST', body: fd }); }
+      close(); toast(id ? 'Design saved' : 'Design created'); render();
+    },
+    onClose: () => queue.forEach((f) => f._u && URL.revokeObjectURL(f._u)),
+  });
+  const el = dr.el, thumbs = el.querySelector('#thumbs'), drop = el.querySelector('#drop'), pick = el.querySelector('#pick');
+  const paint = () => {
+    const existing = (d.images || []).map((im, i) => `<div class="th"><img src="${im.url}" alt=""><span class="cv" ${i ? 'hidden' : ''}>Cover</span><button class="rm" data-rm="${im.id}" type="button" title="Remove">×</button>
+      <div class="acts"><input data-lab="${im.id}" value="${esc(im.label || '')}" placeholder="Label (front, back…)">${i ? `<button class="btn ghost sm" data-cover="${im.id}" type="button">Cover</button>` : ''}</div></div>`);
+    const queued = queue.map((f, i) => { f._u = f._u || URL.createObjectURL(f); return `<div class="th"><img src="${f._u}" alt=""><span class="cv" ${i ? 'hidden' : ''}>Cover</span><button class="rm" data-q="${i}" type="button">×</button><div class="acts muted" style="font-size:11px">Uploads when you save</div></div>`; });
+    thumbs.innerHTML = existing.concat(queued).join('');
+    thumbs.querySelectorAll('[data-rm]').forEach((b) => (b.onclick = guard(async () => { d = await api('/images/' + b.dataset.rm, { method: 'DELETE' }); paint(); })));
+    thumbs.querySelectorAll('[data-cover]').forEach((b) => (b.onclick = guard(async () => { d = await api('/images/' + b.dataset.cover, { method: 'PUT', body: { cover: 1 } }); paint(); })));
+    thumbs.querySelectorAll('[data-lab]').forEach((i) => (i.onchange = guard(async () => { await api('/images/' + i.dataset.lab, { method: 'PUT', body: { label: i.value } }); })));
+    thumbs.querySelectorAll('[data-q]').forEach((b) => (b.onclick = () => { queue.splice(+b.dataset.q, 1); paint(); }));
+  };
+  const DROP = '<b>Drag and drop images here</b><br>or click to choose. JPG, PNG, WEBP. First image is the cover.';
+  const addFiles = guard(async (list) => {
+    const files = [...list].filter((f) => f.type.startsWith('image/')); if (!files.length) return toast('Please drop image files', true);
+    try {
+      const small = [];
+      for (let i = 0; i < files.length; i++) { drop.innerHTML = `<b>Preparing image ${i + 1} of ${files.length}…</b>`; small.push(await shrink(files[i])); }
+      if (id) {
+        for (let i = 0; i < small.length; i++) { drop.innerHTML = `<b>Uploading ${i + 1} of ${small.length}…</b>`; const fd = new FormData(); fd.append('images', small[i]); d = await api(`/designs/${id}/images`, { method: 'POST', body: fd }); paint(); }
+        toast(small.length + ' image(s) added');
+      } else queue.push(...small);
+    } finally { drop.innerHTML = DROP; }
+    paint();
+  });
+  drop.onclick = () => pick.click(); pick.onchange = () => { addFiles(pick.files); pick.value = ''; };
+  ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
+  drop.addEventListener('drop', (e) => addFiles(e.dataTransfer.files));
+  el.addEventListener('dragover', (e) => e.preventDefault()); el.addEventListener('drop', (e) => { if (!drop.contains(e.target)) e.preventDefault(); });
+  paint();
+  const total = () => {
+    const v = (n) => +el.querySelector(`[name="${n}"]`).value || 0;
+    const c = ['cost_fabric', 'cost_embroidery', 'cost_tailoring', 'cost_packaging', 'cost_shipping', 'cost_buffer'].reduce((s, n) => s + v(n), 0), p = v('price');
+    el.querySelector('#dtotal').innerHTML = `<span>Total cost <b>${inr(c)}</b></span><span>Margin <b>${inr(p - c)}</b>${p ? ` (${((p - c) / p * 100).toFixed(0)}%)` : ''}</span>${id ? `<span>Sold <b>${d.units_sold}</b> · ${d.stock_left} left</span>` : ''}`;
+  };
+  el.querySelectorAll('input[type=number]').forEach((i) => (i.oninput = total)); total();
+  const del = el.querySelector('[data-del]');
+  if (del) del.onclick = guard(async () => { if (confirmDo('Delete this design and its images?')) { await api('/designs/' + id, { method: 'DELETE' }); dr.close(); toast('Design deleted'); render(); } });
+}
+
