@@ -735,3 +735,39 @@ async function pLeaderboard() {
   mk('l3', 'line', days.map(fdate), series.map((s) => ({ ...s, spanGaps: true })));
 }
 
+/* =============================================================
+   SAVINGS (admin only)
+   ============================================================= */
+const plural = (n) => n + (n === 1 ? ' entry' : ' entries');
+const SCATS = ['Business fund', 'Emergency', 'Investment', 'Personal', 'Other'];
+async function pSavings() {
+  setActions('<button class="btn brand" id="addS">+ Add savings</button>');
+  const S = await api('/savings');
+  const added = sum(S.filter((s) => s.kind === 'saved'), (s) => s.amount), used = sum(S.filter((s) => s.kind === 'used'), (s) => s.amount);
+  const asc = [...S].sort((a, b) => (a.entry_date < b.entry_date ? -1 : a.entry_date > b.entry_date ? 1 : a.id - b.id));
+  view().innerHTML = `
+  <div class="kpis">${kpi('Total savings', inr(added - used), 'balance now')}${kpi('Total added', inr(added), plural(S.filter((s) => s.kind === 'saved').length))}${kpi('Withdrawn / used', inr(used), plural(S.filter((s) => s.kind === 'used').length))}${kpi('Last added', S.find((s) => s.kind === 'saved') ? inr(S.find((s) => s.kind === 'saved').amount) : '-', S.find((s) => s.kind === 'saved') ? fdate(S.find((s) => s.kind === 'saved').entry_date) : 'nothing yet')}</div>
+  <div class="grid">${cc('s1', 'Savings balance over time', 'Running total')}${cc('s2', 'Added vs withdrawn per month', '')}${cc('s3', 'Savings by category', 'Money added')}</div>
+  <div class="tw"><table><thead><tr><th>Date</th><th>Type</th><th>Category</th><th>Note</th><th class="num">Amount</th><th></th></tr></thead><tbody>
+  ${S.map((s) => `<tr class="click" data-id="${s.id}"><td>${fdate(s.entry_date)}</td><td>${tag(s.kind === 'saved' ? 'paid' : 'due', s.kind === 'saved' ? 'Added' : 'Withdrawn')}</td><td>${esc(s.category || '')}</td><td>${esc(s.note || '')}</td><td class="num">${s.kind === 'used' ? '-' : ''}${inr(s.amount)}</td><td><button class="btn danger sm" data-del="${s.id}">Delete</button></td></tr>`).join('') || '<tr><td colspan="6" class="empty">No savings added yet. Click + Add savings.</td></tr>'}</tbody></table></div>`;
+  $('#addS').onclick = () => savingForm();
+  view().querySelectorAll('tr.click').forEach((tr) => (tr.onclick = (e) => { if (e.target.closest('[data-del]')) return; savingForm(S.find((x) => x.id == tr.dataset.id)); }));
+  view().querySelectorAll('[data-del]').forEach((b) => (b.onclick = guard(async () => { if (confirmDo('Delete this entry?')) { await api('/savings/' + b.dataset.del, { method: 'DELETE' }); render(); } })));
+  let bal = 0; const bal_ = asc.map((s) => (bal += s.kind === 'saved' ? s.amount : -s.amount));
+  mk('s1', 'line', asc.map((s) => fdate(s.entry_date)), [{ label: 'Savings ₹', data: bal_, fill: true }]);
+  const months = [...new Set(asc.map((s) => s.entry_date.slice(0, 7)))];
+  mk('s2', 'bar', months.map(fmonth), [{ label: 'Added ₹', data: months.map((m) => sum(asc.filter((s) => s.entry_date.slice(0, 7) === m && s.kind === 'saved'), (s) => s.amount)), backgroundColor: '#8a1c20' }, { label: 'Withdrawn ₹', data: months.map((m) => sum(asc.filter((s) => s.entry_date.slice(0, 7) === m && s.kind === 'used'), (s) => s.amount)), backgroundColor: '#dcc6c2' }]);
+  const cat = group(S.filter((s) => s.kind === 'saved'), (s) => s.category || 'Other', (s) => s.amount);
+  mk('s3', 'doughnut', Object.keys(cat), [{ label: 'Savings ₹', data: Object.values(cat) }]);
+}
+function savingForm(s) {
+  const F = [
+    { k: 'kind', label: 'Type', t: 'select', opts: { saved: 'Added to savings', used: 'Withdrawn / used' } }, { k: 'amount', label: 'Amount ₹', t: 'number', req: 1 },
+    { k: 'entry_date', label: 'Date', t: 'date', def: new Date().toISOString().slice(0, 10) }, { k: 'category', label: 'Category', t: 'select', opts: SCATS },
+    { k: 'note', label: 'Note', full: 1, ph: 'e.g. profit from first sale' },
+  ];
+  drawer(s ? 'Edit savings entry' : 'Add savings', formHTML(F, s || {}), { onSave: async (el, close) => {
+    await api(s ? '/savings/' + s.id : '/savings', { method: s ? 'PUT' : 'POST', body: readForm(el, F) }); close(); toast('Saved'); render();
+  } });
+}
+
