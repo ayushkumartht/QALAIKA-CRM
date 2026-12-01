@@ -439,3 +439,120 @@ app.get('/api/dashboard', wrap((req, res) => {
   });
 }));
 
+/* ---------- team: tasks + points ---------- */
+const nowIso = () => new Date().toISOString();
+// Points: finish early = base + up to 50% bonus (more the earlier). On time = base.
+// Late = minus 25% of base for every (started) day late, down to minus base.
+function scoreTask(t, subIso) {
+  const base = +t.base_points || 0, dl = Date.parse(t.deadline), sub = Date.parse(subIso);
+  if (!dl) return { points: base, outcome: 'ontime', bonus: 0, penalty: 0, days_late: 0 };
+  if (sub <= dl) {
+    const start = Date.parse(t.created_at) || sub, frac = Math.min(1, (dl - sub) / Math.max(dl - start, 1));
+    const bonus = Math.round(base * 0.5 * frac);
+    return { points: base + bonus, outcome: bonus > 0 ? 'early' : 'ontime', bonus, penalty: 0, days_late: 0 };
+  }
+  const days = Math.ceil((sub - dl) / 864e5), pen = Math.min(base, Math.ceil(base * 0.25 * days));
+  return { points: -pen, outcome: 'late', bonus: 0, penalty: pen, days_late: days };
+}
+const TASK_SELECT = 'SELECT t.*, u.name AS assignee FROM tasks t LEFT JOIN users u ON u.id = t.assignee_id';
+const taskById = (id) => q.get(TASK_SELECT + ' WHERE t.id=?', id);
+const canSee = (req, t) => req.user.role === 'admin' || t.assignee_id === req.user.id;
+
+app.get('/api/team/members', wrap((req, res) => ok(res, q.all('SELECT id, name, role FROM users ORDER BY role, name'))));
+app.get('/api/tasks', wrap((req, res) => {
+  const rows = req.user.role === 'admin' ? q.all(TASK_SELECT + ' ORDER BY t.id DESC') : q.all(TASK_SELECT + ' WHERE t.assignee_id=? ORDER BY t.id DESC', req.user.id);
+  ok(res, rows);
+}));
+app.post('/api/tasks', adminOnly, wrap((req, res) => {
+  const b = req.body || {};
+  if (!b.title || !String(b.title).trim()) return bad(res, 'Task title is required');
+  if (!q.get('SELECT id FROM users WHERE id=?', b.assignee_id)) return bad(res, 'Choose who the task is for');
+  const r = q.run(`INSERT INTO tasks (code,title,description,assignee_id,created_by,created_at,deadline,base_points,priority,status) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+    nextCode('tasks', 'TSK', 3), String(b.title).trim(), b.description || null, b.assignee_id, req.user.id, nowIso(), b.deadline || null,
+    Math.max(0, Math.round(num(b.base_points, 10))), ['low', 'normal', 'high'].includes(b.priority) ? b.priority : 'normal', 'todo');
+  ok(res, taskById(r.lastInsertRowid));
+}));
+app.put('/api/tasks/:id', adminOnly, wrap((req, res) => {
+  const t = taskById(req.params.id); if (!t) return bad(res, 'Not found', 404);
+  const b = req.body || {};
+  q.run('UPDATE tasks SET title=?, description=?, assignee_id=?, deadline=?, base_points=?, priority=? WHERE id=?',
+    String(b.title || t.title).trim(), b.description ?? t.description, b.assignee_id || t.assignee_id, b.deadline === undefined ? t.deadline : (b.deadline || null),
+    Math.max(0, Math.round(num(b.base_points, t.base_points))), ['low', 'normal', 'high'].includes(b.priority) ? b.priority : t.priority, t.id);
+  ok(res, taskById(t.id));
+}));
+app.post('/api/tasks/:id/start', wrap((req, res) => {
+  const t = taskById(req.params.id); if (!t || !canSee(req, t)) return bad(res, 'Not found', 404);
+  if (t.status !== 'todo') return bad(res, 'Task already started');
+  q.run("UPDATE tasks SET status='in_progress', started_at=? WHERE id=?", nowIso(), t.id);
+  ok(res, taskById(t.id));
+}));
+app.post('/api/tasks/:id/submit', wrap((req, res) => {
+  const t = taskById(req.params.id); if (!t || !canSee(req, t)) return bad(res, 'Not found', 404);
+  if (!['todo', 'in_progress'].includes(t.status)) return bad(res, 'This task is not open');
+  q.run("UPDATE tasks SET status='submitted', submitted_at=?, submit_note=? WHERE id=?", nowIso(), (req.body && req.body.note) || null, t.id);
+  ok(res, taskById(t.id));
+}));
+app.post('/api/tasks/:id/approve', adminOnly, wrap((req, res) => {
+  const t = taskById(req.params.id); if (!t) return bad(res, 'Not found', 404);
+  if (t.status !== 'submitted') return bad(res, 'Only submitted tasks can be approved');
+  const sc = scoreTask(t, t.submitted_at), b = req.body || {};
+  const pts = b.points === '' || b.points == null ? sc.points : Math.round(num(b.points, sc.points));
+  q.run("UPDATE tasks SET status='approved', approved_at=?, admin_note=?, awarded_points=?, outcome=?, bonus=?, penalty=?, days_late=? WHERE id=?",
+    nowIso(), b.note || null, pts, sc.outcome, sc.bonus, sc.penalty, sc.days_late, t.id);
+  ok(res, taskById(t.id));
+}));
+app.post('/api/tasks/:id/reject', adminOnly, wrap((req, res) => {
+  const t = taskById(req.params.id); if (!t) return bad(res, 'Not found', 404);
+  if (t.status !== 'submitted') return bad(res, 'Only submitted tasks can be sent back');
+  q.run("UPDATE tasks SET status='in_progress', submitted_at=NULL, admin_note=? WHERE id=?", (req.body && req.body.note) || 'Please redo.', t.id);
+  ok(res, taskById(t.id));
+}));
+app.delete('/api/tasks/:id', adminOnly, wrap((req, res) => { q.run('DELETE FROM tasks WHERE id=?', req.params.id); ok(res, { ok: true }); }));
+
+app.get('/api/team/leaderboard', wrap((req, res) => {
+  const users = q.all("SELECT id, name, role FROM users ORDER BY name"), tasks = q.all(TASK_SELECT), now = Date.now();
+  const members = users.map((u) => {
+    const mine = tasks.filter((t) => t.assignee_id === u.id), ap = mine.filter((t) => t.status === 'approved');
+    const open = mine.filter((t) => ['todo', 'in_progress'].includes(t.status));
+    return {
+      id: u.id, name: u.name, role: u.role, points: ap.reduce((s, t) => s + (t.awarded_points || 0), 0), approved: ap.length,
+      early: ap.filter((t) => t.outcome === 'early').length, ontime: ap.filter((t) => t.outcome === 'ontime').length, late: ap.filter((t) => t.outcome === 'late').length,
+      open: open.length, waiting: mine.filter((t) => t.status === 'submitted').length,
+      overdue: open.filter((t) => t.deadline && Date.parse(t.deadline) < now).length,
+    };
+  }).filter((m) => m.role !== 'admin' || m.approved > 0 || tasks.some((t) => t.assignee_id === m.id));
+  const events = tasks.filter((t) => t.status === 'approved').sort((a, b) => (a.approved_at < b.approved_at ? 1 : -1))
+    .map((t) => ({ id: t.id, user_id: t.assignee_id, name: t.assignee, title: t.title, points: t.awarded_points, outcome: t.outcome, days_late: t.days_late, approved_at: t.approved_at }));
+  ok(res, { members, events });
+}));
+
+/* ---------- savings (admin only, enforced by the team guard) ---------- */
+app.get('/api/savings', wrap((req, res) => ok(res, q.all('SELECT * FROM savings ORDER BY entry_date DESC, id DESC'))));
+app.post('/api/savings', wrap((req, res) => {
+  const b = req.body || {}, amt = num(b.amount);
+  if (amt <= 0) return bad(res, 'Enter an amount above 0');
+  const r = q.run('INSERT INTO savings (entry_date,amount,kind,category,note,created_by) VALUES (?,?,?,?,?,?)',
+    b.entry_date || today(), amt, b.kind === 'used' ? 'used' : 'saved', b.category || 'Business fund', b.note || null, req.user.id);
+  ok(res, q.get('SELECT * FROM savings WHERE id=?', r.lastInsertRowid));
+}));
+app.put('/api/savings/:id', wrap((req, res) => {
+  const b = req.body || {}, amt = num(b.amount);
+  if (amt <= 0) return bad(res, 'Enter an amount above 0');
+  q.run('UPDATE savings SET entry_date=?, amount=?, kind=?, category=?, note=? WHERE id=?', b.entry_date || today(), amt, b.kind === 'used' ? 'used' : 'saved', b.category || 'Business fund', b.note || null, req.params.id);
+  ok(res, { ok: true });
+}));
+app.delete('/api/savings/:id', wrap((req, res) => { q.run('DELETE FROM savings WHERE id=?', req.params.id); ok(res, { ok: true }); }));
+
+// admin: reset a team member's password / edit name+email
+app.put('/api/users/:id', adminOnly, wrap((req, res) => {
+  const b = req.body || {}, u = q.get('SELECT * FROM users WHERE id=?', req.params.id);
+  if (!u) return bad(res, 'Not found', 404);
+  try {
+    q.run('UPDATE users SET name=?, email=? WHERE id=?', b.name || u.name, (b.email || u.email).toLowerCase().trim(), u.id);
+    if (b.password) { if (String(b.password).length < 6) return bad(res, 'Password must be 6+ characters'); q.run('UPDATE users SET password=? WHERE id=?', hash(b.password), u.id); }
+    ok(res, { ok: true });
+  } catch (e) { bad(res, 'Email already exists'); }
+}));
+app.use('/api', (req, res) => bad(res, 'Not found', 404));
+
+module.exports = app;
