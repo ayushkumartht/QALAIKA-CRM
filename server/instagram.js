@@ -105,6 +105,7 @@ module.exports = function instagram({ q, ok, bad, wrap, userError, text, adminOn
       today, me.followers_count ?? null, me.follows_count ?? null, me.media_count ?? null);
     const cache = { synced_at: new Date().toISOString(), profile: { username: me.username, name: me.name, picture: me.profile_picture_url, followers: me.followers_count, follows: me.follows_count, media_count: me.media_count }, totals, follows, reachDaily, media, errors };
     kvSet('cache', cache);
+    trace({ kind: 'insights', route: 'sync', input: `@${me.username}`, detail: `Read ${me.followers_count ?? '?'} followers, reach ${totals.reach ?? '?'}, ${media.length} posts${errors.length ? ` (${errors.length} metric(s) unavailable)` : ''}`, status: errors.length ? 'warn' : 'ok' });
     return cache;
   }
 
@@ -142,18 +143,25 @@ module.exports = function instagram({ q, ok, bad, wrap, userError, text, adminOn
     }
   }
 
+  // Every decision the system makes is written to ig_trace, so the "Brain" window can show what it saw, thought and did.
+  const trace = (o) => {
+    q.run('INSERT INTO ig_trace (at,kind,contact_id,input,route,detail,output,ms,status) VALUES (?,?,?,?,?,?,?,?,?)',
+      new Date().toISOString(), o.kind, o.contact ? String(o.contact) : null, text(o.input, 400), o.route, text(o.detail, 300), text(o.output, 600), Math.round(o.ms || 0), o.status || 'ok');
+    if (Math.random() < 0.05) q.run('DELETE FROM ig_trace WHERE id < (SELECT MAX(id) FROM ig_trace) - 800');
+  };
   const flag = (id, reason) => q.run('UPDATE ig_contacts SET needs_human=1, handoff_reason=? WHERE id=?', text(reason, 200), String(id));
   // AI reply: only from your catalogue and notes. Anything unsure, upset or about orders/refunds goes to a person ("Needs you").
   async function aiAnswer(contact, txt) {
-    const A = ai.settings();
-    if (ai.todayCount() >= A.daily_cap) return flag(contact, 'AI daily limit reached');
-    if (ai.contactCount(contact) >= 6) return flag(contact, 'Many AI replies to this person today. Please take over.');
+    const A = ai.settings(), t0 = Date.now(), T = (route, detail, extra = {}) => trace({ kind: 'dm', contact, input: txt, route, detail, ms: Date.now() - t0, ...extra });
+    if (ai.todayCount() >= A.daily_cap) { flag(contact, 'AI daily limit reached'); return T('ai_cap', 'Daily AI limit reached, handed to a person', { status: 'warn' }); }
+    if (ai.contactCount(contact) >= 6) { flag(contact, 'Many AI replies to this person today. Please take over.'); return T('ai_cap', 'Already 6 AI replies to this person today', { status: 'warn' }); }
     let out;
     try { out = await ai.dmReply(contact, txt); }
-    catch (e) { logMsg({ contact, direction: 'out', kind: 'ai', text: '', status: 'failed', error: e.message }); return flag(contact, 'AI problem: ' + e.message); }
-    if (out.handoff || !bytesOk(out.reply)) return flag(contact, out.reason || 'Needs a person');
+    catch (e) { logMsg({ contact, direction: 'out', kind: 'ai', text: '', status: 'failed', error: e.message }); flag(contact, 'AI problem: ' + e.message); return T('ai_error', e.message, { status: 'fail' }); }
+    if (out.handoff || !bytesOk(out.reply)) { flag(contact, out.reason || 'Needs a person'); return T('ai_handoff', out.reason || 'AI was not sure, handed to a person', { status: 'warn' }); }
     q.run('UPDATE ig_contacts SET needs_human=0, handoff_reason=NULL WHERE id=?', contact);
-    await send({ id: contact }, out.reply, { contact, kind: 'ai' }).catch(() => {});
+    try { await send({ id: contact }, out.reply, { contact, kind: 'ai' }); T('ai_reply', 'AI answered from catalogue and brand notes', { output: out.reply }); }
+    catch (e) { T('ai_reply', 'Instagram refused the send: ' + e.message, { output: out.reply, status: 'fail' }); }
   }
 
   async function onMessage(a, m) {
@@ -166,14 +174,18 @@ module.exports = function instagram({ q, ok, bad, wrap, userError, text, adminOn
     if (!r.changes) return; // Instagram sent the same event twice
     touchContact(contact, echo ? {} : { last_in_at: at });
     if (echo) { q.run('UPDATE ig_contacts SET needs_human=0 WHERE id=?', contact); return; } // we (or a person in the Instagram app) already replied
-    if (!kvGet('auto_on', true) || !m.message.text) return;
+    const input = m.message.text || '[attachment]', T = (route, detail, extra = {}) => trace({ kind: 'dm', contact, input, route, detail, ...extra });
+    if (!kvGet('auto_on', true)) return T('dm_paused', 'Automation is paused, left for you', { status: 'warn' });
+    if (!m.message.text) return T('dm_noinput', 'Not text (photo/voice/sticker), left for you', { status: 'warn' });
     const useAI = ai.settings().enabled && ai.configured();
     let rule = pickRule('dm', m.message.text, { firstTime: !known && !useAI }); // with AI on, the AI greets, so the welcome rule is skipped
     if (rule && rule.trigger === 'dm_any' && useAI) rule = null; // AI replaces the generic fallback
-    if (!rule) { if (useAI) await aiAnswer(contact, m.message.text); return; }
+    if (!rule) { if (useAI) { await aiAnswer(contact, m.message.text); return; } return T('dm_nomatch', 'No rule matched and AI is off, left for you', { status: 'warn' }); }
     // the same rule answers the same person at most once every 6 hours (no reply loops, no spam)
-    if (q.get("SELECT 1 FROM ig_messages WHERE contact_id=? AND rule_id=? AND direction='out' AND at > ? LIMIT 1", contact, rule.id, new Date(Date.now() - 6 * 36e5).toISOString())) return;
-    await send({ id: contact }, fill(rule.reply_text, {}), { contact, kind: 'auto', rule_id: rule.id }).catch(() => {});
+    if (q.get("SELECT 1 FROM ig_messages WHERE contact_id=? AND rule_id=? AND direction='out' AND at > ? LIMIT 1", contact, rule.id, new Date(Date.now() - 6 * 36e5).toISOString())) return T('rule_skip', `Rule "${rule.name}" already answered this person in the last 6 hours`, { status: 'warn' });
+    const reply = fill(rule.reply_text, {});
+    try { await send({ id: contact }, reply, { contact, kind: 'auto', rule_id: rule.id }); T(rule.trigger === 'dm_welcome' ? 'welcome_reply' : 'rule_reply', `Matched rule "${rule.name}"`, { output: reply }); }
+    catch (e) { T('rule_reply', `Rule "${rule.name}" matched but Instagram refused the send: ${e.message}`, { output: reply, status: 'fail' }); }
     q.run('UPDATE ig_rules SET hits=hits+1 WHERE id=?', rule.id);
   }
 
@@ -184,12 +196,15 @@ module.exports = function instagram({ q, ok, bad, wrap, userError, text, adminOn
     const r = logMsg({ mid: 'c_' + cid, contact: from.id || 'unknown', direction: 'in', kind: 'comment', text: v.text, media_id: mediaId });
     if (!r.changes) return;
     if (from.id) touchContact(from.id, { username: from.username });
-    if (!kvGet('auto_on', true)) return;
+    const T = (route, detail, extra = {}) => trace({ kind: 'comment', contact: from.id, input: v.text, route, detail, ...extra });
+    if (!kvGet('auto_on', true)) return T('comment_paused', 'Automation is paused', { status: 'warn' });
     const rule = pickRule('comment', v.text, { mediaId });
-    if (!rule || !rule.dm_text) return;
-    if (q.get('SELECT 1 FROM ig_comment_replies WHERE comment_id=?', cid)) return; // Instagram allows one private reply per comment
+    if (!rule || !rule.dm_text) return T('comment_nomatch', 'No comment rule matched, nothing sent', { status: 'warn' });
+    if (q.get('SELECT 1 FROM ig_comment_replies WHERE comment_id=?', cid)) return T('comment_nomatch', 'This comment was already answered (Instagram allows one DM per comment)', { status: 'warn' });
     q.run('INSERT INTO ig_comment_replies (comment_id, at) VALUES (?,?)', cid, new Date().toISOString());
-    await send({ comment_id: cid }, fill(rule.dm_text, { username: from.username }), { contact: from.id || 'unknown', kind: 'private_reply', rule_id: rule.id, media_id: mediaId }).catch(() => {});
+    const dm = fill(rule.dm_text, { username: from.username });
+    try { await send({ comment_id: cid }, dm, { contact: from.id || 'unknown', kind: 'private_reply', rule_id: rule.id, media_id: mediaId }); T('comment_dm', `Comment matched rule "${rule.name}", sent a private DM`, { output: dm }); }
+    catch (e) { T('comment_dm', `Rule "${rule.name}" matched but Instagram refused the DM: ${e.message}`, { output: dm, status: 'fail' }); }
     q.run('UPDATE ig_rules SET hits=hits+1 WHERE id=?', rule.id);
   }
 
@@ -326,7 +341,8 @@ module.exports = function instagram({ q, ok, bad, wrap, userError, text, adminOn
       };
     };
     async function makeReport() {
-      const out = await ai.report(reportData());
+      const t0 = Date.now(), out = await ai.report(reportData());
+      trace({ kind: 'insights', route: 'report', input: 'Instagram numbers', detail: `AI wrote a growth report (score ${out.score ?? '?'}/10)`, output: out.headline, ms: Date.now() - t0 });
       const rep = { at: new Date().toISOString(), model: ai.settings().model, ...out };
       kvSet('ai_report', rep); return rep;
     }
@@ -346,6 +362,40 @@ module.exports = function instagram({ q, ok, bad, wrap, userError, text, adminOn
     }));
     app.post('/api/ig/ai/report', wrap(async (req, res) => ok(res, await makeReport())));
     app.post('/api/ig/inbox/:cid/resolve', wrap((req, res) => { q.run('UPDATE ig_contacts SET needs_human=0 WHERE id=?', req.params.cid); ok(res, { ok: true }); }));
+
+    /* ---------- Brain: live map of what the system sees, thinks and does ---------- */
+    app.get('/api/ig/brain', wrap((req, res) => {
+      const since = Math.max(0, parseInt(req.query.since, 10) || 0), day = new Date(Date.now() - DAY).toISOString(), hour = new Date(Date.now() - 36e5).toISOString();
+      const by = (from) => Object.fromEntries(q.all('SELECT route, COUNT(*) n FROM ig_trace WHERE at > ? GROUP BY route', from).map((r) => [r.route, r.n]));
+      const rows = since
+        ? q.all('SELECT t.*, c.username FROM ig_trace t LEFT JOIN ig_contacts c ON c.id=t.contact_id WHERE t.id > ? ORDER BY t.id LIMIT 60', since)
+        : q.all('SELECT t.*, c.username FROM ig_trace t LEFT JOIN ig_contacts c ON c.id=t.contact_id ORDER BY t.id DESC LIMIT 40', ).reverse();
+      const A = ai.settings(), rules = q.all('SELECT enabled FROM ig_rules');
+      ok(res, {
+        connected: !!account(), paused: !kvGet('auto_on', true), last_sync: (kvGet('cache') || {}).synced_at || null,
+        ai: { key_set: ai.configured(), enabled: A.enabled, model: A.model, used_today: ai.todayCount(), cap: A.daily_cap, avg_ms: Math.round((q.get("SELECT AVG(ms) a FROM ig_trace WHERE route IN ('ai_reply','ai_handoff') AND at > ?", day).a) || 0) },
+        rules: { total: rules.length, on: rules.filter((r) => r.enabled).length }, needs_you: q.get('SELECT COUNT(*) n FROM ig_contacts WHERE needs_human=1').n,
+        counts24: by(day), counts1h: by(hour), traces: rows, max_id: (q.get('SELECT MAX(id) m FROM ig_trace').m) || 0,
+      });
+    }));
+    // dry run: shows which path a message would take, sends nothing
+    app.post('/api/ig/brain/try', wrap(async (req, res) => {
+      const b = req.body || {}, txt = String(b.text || '').trim().slice(0, 500);
+      if (!txt) throw userError('Type a message to try');
+      if (b.kind === 'comment') {
+        const r = pickRule('comment', txt, {});
+        return ok(res, r && r.dm_text ? { route: 'comment_dm', detail: `Comment matches rule "${r.name}"`, output: fill(r.dm_text, { username: 'username' }) } : { route: 'comment_nomatch', detail: 'No comment rule matches', output: null });
+      }
+      if (!kvGet('auto_on', true)) return ok(res, { route: 'dm_paused', detail: 'Automation is paused', output: null });
+      const useAI = ai.settings().enabled && ai.configured(), first = b.kind === 'dmfirst';
+      let rule = pickRule('dm', txt, { firstTime: first && !useAI });
+      if (rule && rule.trigger === 'dm_any' && useAI) rule = null;
+      if (rule) return ok(res, { route: rule.trigger === 'dm_welcome' ? 'welcome_reply' : 'rule_reply', detail: `Matches rule "${rule.name}"`, output: rule.reply_text });
+      if (!useAI) return ok(res, { route: 'dm_nomatch', detail: 'No rule matches and AI is off', output: null });
+      if (ai.todayCount() >= ai.settings().daily_cap) return ok(res, { route: 'ai_cap', detail: 'Daily AI limit reached', output: null });
+      const t0 = Date.now(), o = await ai.dmReply('__test__', txt);
+      ok(res, o.handoff ? { route: 'ai_handoff', detail: o.reason || 'AI is not sure', output: null, ms: Date.now() - t0 } : { route: 'ai_reply', detail: 'AI would answer', output: o.reply, ms: Date.now() - t0 });
+    }));
 
     // inbox
     app.get('/api/ig/inbox', wrap((req, res) => ok(res, q.all(`

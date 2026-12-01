@@ -80,7 +80,9 @@ CREATE TABLE IF NOT EXISTS ig_messages (
   rule_id INTEGER, status TEXT, error TEXT, media_id TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_igm_contact ON ig_messages(contact_id, at);
-CREATE TABLE IF NOT EXISTS ig_comment_replies (comment_id TEXT PRIMARY KEY, at TEXT);CREATE INDEX IF NOT EXISTS ix_orders_date ON orders(order_date);
+CREATE TABLE IF NOT EXISTS ig_comment_replies (comment_id TEXT PRIMARY KEY, at TEXT);
+CREATE TABLE IF NOT EXISTS ig_trace (id INTEGER PRIMARY KEY, at TEXT, kind TEXT, contact_id TEXT, input TEXT, route TEXT, detail TEXT, output TEXT, ms INTEGER DEFAULT 0, status TEXT DEFAULT 'ok');
+CREATE INDEX IF NOT EXISTS ix_igt_at ON ig_trace(at);CREATE INDEX IF NOT EXISTS ix_orders_date ON orders(order_date);
 CREATE INDEX IF NOT EXISTS ix_orders_aff ON orders(affiliate_id);
 CREATE INDEX IF NOT EXISTS ix_orders_design ON orders(design_id);
 `;
