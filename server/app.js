@@ -11,17 +11,29 @@ const app = express();
 const FN_PREFIX = '/.netlify/functions/api';
 app.use((req, res, next) => { if (req.url.startsWith(FN_PREFIX)) req.url = req.url.slice(FN_PREFIX.length) || '/'; next(); });
 app.disable('x-powered-by');
+// Security headers (Netlify adds the same ones for static files, see netlify.toml)
+const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Content-Security-Policy', CSP);
   if (req.url.startsWith('/api')) res.setHeader('Cache-Control', 'no-store');
+  next();
+});
+// Block requests that another website tries to make with the user's cookie (CSRF).
+app.use('/api', (req, res, next) => {
+  if (req.method === 'GET' || req.method === 'HEAD') return next();
+  if (req.headers['sec-fetch-site'] === 'cross-site') return res.status(403).json({ error: 'Cross-site request blocked' });
+  const origin = req.headers.origin, host = req.headers['x-forwarded-host'] || req.headers.host;
+  if (origin && host) { try { if (new URL(origin).host !== host) return res.status(403).json({ error: 'Cross-site request blocked' }); } catch (e) { return res.status(403).json({ error: 'Bad origin' }); } }
   next();
 });
 app.use(express.json({ limit: '1mb' }));
 
 // Load the database before each request; save it before answering if the request changed anything.
 app.use(async (req, res, next) => {
-  try { await ensure(); } catch (e) { console.error(e); return res.status(500).json({ error: 'Database not available: ' + e.message }); }
+  try { await ensure(); } catch (e) { console.error(e); return res.status(500).json({ error: 'Database not available. Try again in a moment.' }); }
   const end = res.end.bind(res);
   res.end = (...a) => { persist().catch((e) => console.error('save failed', e)).then(() => end(...a)); return res; };
   next();
@@ -32,8 +44,14 @@ const COUNTED = ['confirmed', 'in_production', 'shipped', 'delivered'];
 const ORDER_STATUSES = ['pending', 'confirmed', 'in_production', 'shipped', 'delivered', 'returned', 'cancelled'];
 const ok = (res, data) => res.json(data);
 const bad = (res, msg, code = 400) => res.status(code).json({ error: msg });
+// Errors meant for the user are thrown with userError(); anything else is logged and hidden.
+const userError = (msg) => Object.assign(new Error(msg), { expose: true });
 const wrap = (fn) => (req, res, next) => {
-  Promise.resolve().then(() => fn(req, res, next)).catch((e) => { console.error(e); if (!res.headersSent) bad(res, e.message || 'Server error', 500); });
+  Promise.resolve().then(() => fn(req, res, next)).catch((e) => {
+    if (res.headersSent) return;
+    if (e.expose) return bad(res, e.message, 400);
+    console.error(e); bad(res, 'Something went wrong. Please try again.', 500);
+  });
 };
 const hash = hashPw;
 const verify = (pw, stored) => {
@@ -43,12 +61,33 @@ const verify = (pw, stored) => {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 };
 const today = () => new Date().toISOString().slice(0, 10);
-const num = (v, d = 0) => (v === '' || v == null || isNaN(+v) ? d : +v);
+const num = (v, d = 0) => (v === '' || v == null || !Number.isFinite(+v) ? d : +v);
 const normPhone = (p) => { const d = String(p || '').replace(/\D/g, ''); return d.length > 10 ? d.slice(-10) : d; };
+// input checks: only known values and real dates get stored
+const oneOf = (v, list, d) => (list.includes(v) ? v : d);
+const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) && !isNaN(Date.parse(v));
+const dateOr = (v, d = null) => (isDate(v) ? v : d);
+const isMonth = (v) => /^\d{4}-(0[1-9]|1[0-2])$/.test(String(v || ''));
+const isoOr = (v, d = null) => (v && !isNaN(Date.parse(v)) ? new Date(v).toISOString() : d);
+const text = (v, max = 500) => (v == null || v === '' ? null : String(v).slice(0, max));
+const SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL'];
+const PAYMENTS = ['paid_upi', 'paid_card', 'cod', 'pending'];
+const CHANNELS = ['instagram_dm', 'affiliate', 'website', 'popup'];
+const STAGES = ['fabric_bought', 'stitching', 'embroidery', 'ready', 'delivered_to_us'];
+const DESIGN_STATUSES = ['draft', 'live', 'sold_out', 'archived'];
+const AFF_STATUSES = ['active', 'inactive', 'paused'];
+// strong temporary password, e.g. "kP7m-x4Qa-9t"
+const TEMP_ALPHABET = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const tempPassword = () => {
+  const c = () => TEMP_ALPHABET[crypto.randomInt(TEMP_ALPHABET.length)];
+  return Array.from({ length: 4 }, c).join('') + '-' + Array.from({ length: 4 }, c).join('') + '-' + c() + crypto.randomInt(10);
+};
 
 /* ---------- auth (signed cookie, works across serverless instances) ---------- */
 const sign = (d) => crypto.createHmac('sha256', sessionSecret()).update(d).digest('base64url');
-const makeToken = (id) => { const p = Buffer.from(JSON.stringify({ id, exp: Date.now() + 7 * 864e5 })).toString('base64url'); return p + '.' + sign(p); };
+// v = fingerprint of the current password hash: changing the password logs out every old session
+const pwVersion = (u) => crypto.createHash('sha256').update(String(u.password)).digest('base64url').slice(0, 16);
+const makeToken = (u) => { const p = Buffer.from(JSON.stringify({ id: u.id, v: pwVersion(u), exp: Date.now() + 7 * 864e5 })).toString('base64url'); return p + '.' + sign(p); };
 const readToken = (t) => {
   if (!t) return null;
   const [p, s] = t.split('.');
@@ -62,13 +101,16 @@ const cookieOf = (req, name) => {
   return m ? decodeURIComponent(m.split('=')[1]) : null;
 };
 const secureFlag = (req) => (req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '');
+const setSession = (req, res, u) => res.setHeader('Set-Cookie', `qs=${makeToken(u)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${60 * 60 * 24 * 7}${secureFlag(req)}`);
 // Brute-force protection: 5 wrong passwords lock that email + device for 15 minutes.
+// The IP comes from Netlify's own header or the socket (never from X-Forwarded-For, which anyone can fake).
 const attempts = new Map();
 const DUMMY_HASH = hashPw('not-a-real-password');
 app.post('/api/login', wrap((req, res) => {
   const { email, password } = req.body || {};
-  const mail = String(email || '').toLowerCase().trim();
-  const key = (req.headers['x-nf-client-connection-ip'] || req.headers['x-forwarded-for'] || req.ip || '') + '|' + mail;
+  const mail = String(email || '').toLowerCase().trim().slice(0, 200);
+  if (attempts.size > 5000) attempts.clear();
+  const key = (req.headers['x-nf-client-connection-ip'] || (req.socket && req.socket.remoteAddress) || '') + '|' + mail;
   const a = attempts.get(key);
   if (a && a.until > Date.now()) return bad(res, 'Too many wrong attempts. Try again in 15 minutes.', 429);
   const u = q.get('SELECT * FROM users WHERE email = ?', mail);
@@ -79,16 +121,18 @@ app.post('/api/login', wrap((req, res) => {
     return bad(res, 'Wrong email or password', 401);
   }
   attempts.delete(key);
-  res.setHeader('Set-Cookie', `qs=${makeToken(u.id)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${60 * 60 * 24 * 7}${secureFlag(req)}`);
+  setSession(req, res, u);
   ok(res, { name: u.name, email: u.email, role: u.role, must_change: !!u.must_change });
-}));app.post('/api/logout', (req, res) => {
-  res.setHeader('Set-Cookie', 'qs=; Path=/; Max-Age=0');
+}));
+app.post('/api/logout', (req, res) => {
+  res.setHeader('Set-Cookie', `qs=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0${secureFlag(req)}`);
   ok(res, { ok: true });
 });
 app.use('/api', wrap((req, res, next) => {
   const d = readToken(cookieOf(req, 'qs'));
-  const u = d && q.get('SELECT id,name,email,role,must_change FROM users WHERE id=?', d.id);
-  if (!u) return bad(res, 'Please log in', 401);
+  const full = d && q.get('SELECT id,name,email,role,must_change,password FROM users WHERE id=?', d.id);
+  if (!full || d.v !== pwVersion(full)) return bad(res, 'Please log in', 401);
+  const { password, ...u } = full;
   req.user = u;
   const p = req.originalUrl.split('?')[0];
   if (u.must_change && p !== '/api/me' && p !== '/api/password') return res.status(403).json({ error: 'Please set a new password first', must_change: true });
@@ -101,28 +145,38 @@ app.use('/api', (req, res, next) => {
   const p = req.originalUrl.split('?')[0];
   if (TEAM_OK.some((r) => r.test(p)) && (p !== '/api/settings' || req.method === 'GET')) return next();
   bad(res, 'Not allowed for your role', 403);
-});const adminOnly = (req, res, next) => (req.user.role === 'admin' ? next() : bad(res, 'Admin only', 403));
+});
+const adminOnly = (req, res, next) => (req.user.role === 'admin' ? next() : bad(res, 'Admin only', 403));
 app.get('/api/me', (req, res) => ok(res, { ...req.user, must_change: !!req.user.must_change }));
 
 /* ---------- uploads (images are kept in storage: local folder or Netlify Blobs) ---------- */
 const MIME = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif' };
+const EXT = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif', 'image/avif': '.avif' };
+// check the file's first bytes really are an image (the browser-sent type can be faked)
+const looksLikeImage = (b) => b && b.length > 12 && (
+  (b[0] === 0xff && b[1] === 0xd8) || b.slice(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+  || b.slice(0, 4).toString() === 'GIF8' || (b.slice(0, 4).toString() === 'RIFF' && b.slice(8, 12).toString() === 'WEBP')
+  || b.slice(4, 12).toString().startsWith('ftypavi'));
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 6 * 1024 * 1024, files: 12 },
-  fileFilter: (req, f, cb) => cb(null, /^image\/(jpeg|png|webp|gif|avif)$/.test(f.mimetype)),
+  fileFilter: (req, f, cb) => cb(null, !!EXT[f.mimetype]),
 });
 const saveImages = async (files) => {
   const names = [];
   for (const f of files || []) {
-    const name = crypto.randomBytes(10).toString('hex') + (path.extname(f.originalname).toLowerCase() || '.jpg');
+    if (!looksLikeImage(f.buffer)) throw userError('One of the files is not a real image');
+    const name = crypto.randomBytes(12).toString('hex') + EXT[f.mimetype]; // never trust the uploaded file name
     await store.putImage(name, f.buffer); names.push(name);
   }
   return names;
 };
 app.get('/uploads/:file', wrap(async (req, res) => {
+  if (!/^[a-f0-9]{20,32}\.(jpg|jpeg|png|webp|gif|avif)$/.test(req.params.file)) return res.status(404).end();
   const buf = await store.getImage(req.params.file);
   if (!buf) return res.status(404).end();
-  res.setHeader('Content-Type', MIME[path.extname(req.params.file).toLowerCase()] || 'application/octet-stream');
+  res.setHeader('Content-Type', MIME[path.extname(req.params.file)]);
+  res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
   res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
   res.end(buf);
 }));
@@ -159,7 +213,14 @@ const DESIGN_FIELDS = ['name', 'category', 'artform', 'origin', 'story', 'fabric
   'cost_fabric', 'cost_embroidery', 'cost_tailoring', 'cost_packaging', 'cost_shipping', 'cost_buffer',
   'batch_size', 'on_instagram', 'instagram_url', 'status', 'launch_date', 'notes'];
 const NUMERIC_D = new Set(['price', 'cost_fabric', 'cost_embroidery', 'cost_tailoring', 'cost_packaging', 'cost_shipping', 'cost_buffer', 'batch_size', 'on_instagram']);
-const designVals = (b) => DESIGN_FIELDS.map((f) => (NUMERIC_D.has(f) ? num(f === 'on_instagram' ? (b[f] ? 1 : 0) : b[f]) : (b[f] ?? null)));
+const designVals = (b) => DESIGN_FIELDS.map((f) => {
+  if (f === 'on_instagram') return b[f] && b[f] !== '0' ? 1 : 0;
+  if (NUMERIC_D.has(f)) return Math.max(0, num(b[f]));
+  if (f === 'status') return oneOf(b[f], DESIGN_STATUSES, 'draft');
+  if (f === 'launch_date') return dateOr(b[f]);
+  if (f === 'instagram_url') return /^https:\/\/[^\s"'<>]+$/i.test(String(b[f] || '')) ? String(b[f]).slice(0, 300) : null;
+  return text(b[f], f === 'story' || f === 'notes' ? 2000 : 200);
+});
 
 app.get('/api/designs', wrap((req, res) => ok(res, q.all('SELECT * FROM designs ORDER BY id DESC').map(designRow))));
 app.get('/api/designs/:id', wrap((req, res) => {
@@ -196,7 +257,7 @@ app.post('/api/designs/:id/images', upload.array('images', 12), wrap(async (req,
 app.put('/api/images/:id', wrap((req, res) => {
   const img = q.get('SELECT * FROM design_images WHERE id=?', req.params.id);
   if (!img) return bad(res, 'Not found', 404);
-  if (req.body.label !== undefined) q.run('UPDATE design_images SET label=? WHERE id=?', String(req.body.label), img.id);
+  if (req.body.label !== undefined) q.run('UPDATE design_images SET label=? WHERE id=?', String(req.body.label).slice(0, 60), img.id);
   if (req.body.cover) {
     q.run('UPDATE design_images SET position = position + 1 WHERE design_id=?', img.design_id);
     q.run('UPDATE design_images SET position = 0 WHERE id=?', img.id);
@@ -213,7 +274,6 @@ app.delete('/api/images/:id', wrap(async (req, res) => {
 
 /* ---------- affiliates ---------- */
 function affiliateRows() {
-  const settings = getSettings();
   const month = today().slice(0, 7);
   return q.all('SELECT * FROM affiliates ORDER BY id').map((a) => {
     const c = q.get(`SELECT COUNT(*) orders, COALESCE(SUM(qty),0) units, COALESCE(SUM(qty*price-discount),0) revenue FROM orders WHERE affiliate_id=? AND status IN ('confirmed','in_production','shipped','delivered')`, a.id);
@@ -225,11 +285,18 @@ function affiliateRows() {
 }
 app.get('/api/affiliates', wrap((req, res) => ok(res, affiliateRows())));
 const AFF_F = ['name', 'instagram', 'followers', 'city', 'area', 'type', 'referral_code', 'commission_flat', 'phone', 'upi_id', 'status', 'joined_on'];
-const affVals = (b) => AFF_F.map((f) => (['followers', 'commission_flat'].includes(f) ? num(b[f], f === 'commission_flat' ? 200 : 0) : (b[f] || null)));
+const affVals = (b) => AFF_F.map((f) => {
+  if (f === 'followers') return Math.max(0, Math.round(num(b[f])));
+  if (f === 'commission_flat') return Math.max(0, num(b[f], 200));
+  if (f === 'status') return oneOf(b[f], AFF_STATUSES, 'active');
+  if (f === 'joined_on') return dateOr(b[f], today());
+  if (f === 'referral_code') return String(b[f] || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20) || null;
+  return text(b[f], 200);
+});
 app.post('/api/affiliates', wrap((req, res) => {
   const b = req.body || {};
   if (!b.name) return bad(res, 'Name is required');
-  b.referral_code = (b.referral_code || b.name.split(' ')[0].toUpperCase() + '10').toUpperCase();
+  b.referral_code = b.referral_code || String(b.name).split(' ')[0] + '10';
   b.joined_on = b.joined_on || today();
   b.city = b.city || 'Mumbai'; b.status = b.status || 'active';
   try {
@@ -240,7 +307,7 @@ app.post('/api/affiliates', wrap((req, res) => {
 app.put('/api/affiliates/:id', wrap((req, res) => {
   const b = req.body || {};
   try {
-    q.run(`UPDATE affiliates SET ${AFF_F.map((f) => f + '=?').join(',')} WHERE id=?`, ...affVals({ ...b, referral_code: (b.referral_code || '').toUpperCase() }), req.params.id);
+    q.run(`UPDATE affiliates SET ${AFF_F.map((f) => f + '=?').join(',')} WHERE id=?`, ...affVals(b), req.params.id);
     ok(res, affiliateRows().find((x) => x.id === +req.params.id));
   } catch (e) { bad(res, 'Referral code already used'); }
 }));
@@ -259,19 +326,20 @@ app.get('/api/customers', wrap((req, res) => ok(res, q.all(`
   GROUP BY c.id ORDER BY total_spent DESC`))));
 app.put('/api/customers/:id', wrap((req, res) => {
   const b = req.body || {};
-  q.run('UPDATE customers SET name=?, email=?, instagram=?, city=?, notes=? WHERE id=?', b.name, b.email || null, b.instagram || null, b.city || null, b.notes || null, req.params.id);
+  if (!b.name) return bad(res, 'Name is required');
+  q.run('UPDATE customers SET name=?, email=?, instagram=?, city=?, notes=? WHERE id=?', text(b.name, 120), text(b.email, 200), text(b.instagram, 100), text(b.city, 100), text(b.notes, 1000), req.params.id);
   ok(res, { ok: true });
 }));
 
 /* ---------- orders ---------- */
 function upsertCustomer(b) {
   const phone = normPhone(b.phone);
-  if (phone.length < 10) throw new Error('Enter a valid 10 digit phone number');
+  if (phone.length < 10) throw userError('Enter a valid 10 digit phone number');
   let c = q.get('SELECT * FROM customers WHERE phone=?', phone);
   if (!c) {
-    if (!b.customer_name) throw new Error('Customer name is required for a new customer');
+    if (!b.customer_name) throw userError('Customer name is required for a new customer');
     const r = q.run('INSERT INTO customers (code,name,phone,email,instagram,city) VALUES (?,?,?,?,?,?)',
-      nextCode('customers', 'CUS', 3), b.customer_name, phone, b.email || null, b.instagram || null, b.city || null);
+      nextCode('customers', 'CUS', 3), text(b.customer_name, 120), phone, text(b.email, 200), text(b.instagram, 100), text(b.city, 100));
     c = q.get('SELECT * FROM customers WHERE id=?', r.lastInsertRowid);
   }
   return c;
@@ -289,17 +357,18 @@ app.post('/api/orders', wrap((req, res) => {
   if (!design) return bad(res, 'Choose a design');
   const qty = Math.max(1, Math.floor(num(b.qty, 1)));
   const cust = upsertCustomer(b);
-  let aff = null, pct = 0, channel = b.channel || 'instagram_dm';
+  let aff = null, pct = 0, channel = oneOf(b.channel, CHANNELS, 'instagram_dm');
   if (b.referral_code && !b.affiliate_id) aff = q.get('SELECT * FROM affiliates WHERE referral_code=?', String(b.referral_code).toUpperCase());
   else if (b.affiliate_id) aff = q.get('SELECT * FROM affiliates WHERE id=?', b.affiliate_id);
-  const date = b.order_date || today();
+  const date = dateOr(b.order_date, today());
   if (aff) { pct = aff.commission_flat ?? 200; channel = 'affiliate'; }
   const unitCost = design.cost_fabric + design.cost_embroidery + design.cost_tailoring + design.cost_packaging + design.cost_shipping + design.cost_buffer;
-  const status = ORDER_STATUSES.includes(b.status) ? b.status : 'pending';
+  const status = oneOf(b.status, ORDER_STATUSES, 'pending');
+  const discount = Math.min(Math.max(0, num(b.discount)), design.price * qty);
   const r = q.run(`INSERT INTO orders (code,order_date,customer_id,design_id,size,qty,price,unit_cost,discount,channel,affiliate_id,commission_flat,status,payment,tracking_no,notes,delivered_on)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    nextCode('orders', 'ORD'), date, cust.id, design.id, b.size || 'M', qty, design.price, unitCost, num(b.discount), channel,
-    aff ? aff.id : null, pct, status, b.payment || 'pending', b.tracking_no || null, b.notes || null, status === 'delivered' ? date : null);
+    nextCode('orders', 'ORD'), date, cust.id, design.id, oneOf(b.size, SIZES, 'M'), qty, design.price, unitCost, discount, channel,
+    aff ? aff.id : null, pct, status, oneOf(b.payment, PAYMENTS, 'pending'), text(b.tracking_no, 80), text(b.notes, 1000), status === 'delivered' ? date : null);
   q.run('INSERT INTO order_events (order_id,status) VALUES (?,?)', r.lastInsertRowid, status);
   ok(res, loadOrders('WHERE o.id=?', r.lastInsertRowid)[0]);
 }));
@@ -307,9 +376,10 @@ app.put('/api/orders/:id', wrap((req, res) => {
   const o = q.get('SELECT * FROM orders WHERE id=?', req.params.id);
   if (!o) return bad(res, 'Not found', 404);
   const b = req.body || {};
-  const status = ORDER_STATUSES.includes(b.status) ? b.status : o.status;
+  const status = oneOf(b.status, ORDER_STATUSES, o.status);
   q.run('UPDATE orders SET status=?, payment=?, tracking_no=?, notes=?, size=?, discount=?, delivered_on=? WHERE id=?',
-    status, b.payment ?? o.payment, b.tracking_no ?? o.tracking_no, b.notes ?? o.notes, b.size ?? o.size, num(b.discount, o.discount),
+    status, oneOf(b.payment, PAYMENTS, o.payment), b.tracking_no === undefined ? o.tracking_no : text(b.tracking_no, 80),
+    b.notes === undefined ? o.notes : text(b.notes, 1000), oneOf(b.size, SIZES, o.size), Math.min(Math.max(0, num(b.discount, o.discount)), o.price * o.qty),
     status === 'delivered' ? (o.delivered_on || today()) : (status === 'returned' ? o.delivered_on : null), o.id);
   if (status !== o.status) q.run('INSERT INTO order_events (order_id,status) VALUES (?,?)', o.id, status);
   ok(res, loadOrders('WHERE o.id=?', o.id)[0]);
@@ -321,16 +391,23 @@ app.delete('/api/orders/:id', adminOnly, wrap((req, res) => {
 app.get('/api/orders.csv', wrap((req, res) => {
   const rows = loadOrders();
   const head = ['Order ID', 'Date', 'Customer', 'Phone', 'City', 'Design', 'Size', 'Qty', 'Price', 'Discount', 'Revenue', 'Channel', 'Affiliate', 'Commission per piece', 'Commission', 'Net revenue', 'Status', 'Payment', 'Tracking'];
+  // cells starting with = + - @ are prefixed with ' so Excel never runs them as formulas
+  const cell = (v) => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; };
   const line = (o) => [o.code, o.order_date, o.customer, o.phone, o.city, o.design, o.size, o.qty, o.price, o.discount, o.revenue, o.channel, o.affiliate, o.commission_flat, o.commission.toFixed(2), o.net_revenue.toFixed(2), o.status, o.payment, o.tracking_no]
-    .map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',');
+    .map(cell).join(',');
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="qalaika-orders.csv"');
-  res.send('Ã¯Â»Â¿' + [head.map((h) => `"${h}"`).join(','), ...rows.map(line)].join('\n'));
+  res.send('﻿' + [head.map(cell).join(','), ...rows.map(line)].join('\n'));
 }));
 
 /* ---------- production / batches ---------- */
 const BATCH_F = ['design_id', 'fabric_metres', 'fabric_cost', 'tailor', 'embroidery_by', 'pieces_ordered', 'pieces_received', 'status', 'start_date', 'ready_date'];
-const batchVals = (b) => BATCH_F.map((f) => (['design_id', 'fabric_metres', 'fabric_cost', 'pieces_ordered', 'pieces_received'].includes(f) ? num(b[f]) : (b[f] || null)));
+const batchVals = (b) => BATCH_F.map((f) => {
+  if (['design_id', 'fabric_metres', 'fabric_cost', 'pieces_ordered', 'pieces_received'].includes(f)) return Math.max(0, num(b[f]));
+  if (f === 'status') return oneOf(b[f], STAGES, 'fabric_bought');
+  if (f === 'start_date' || f === 'ready_date') return dateOr(b[f]);
+  return text(b[f], 120);
+});
 app.get('/api/batches', wrap((req, res) => ok(res, q.all('SELECT b.*, d.name design, d.code design_code FROM batches b JOIN designs d ON d.id=b.design_id ORDER BY b.id DESC'))));
 app.post('/api/batches', wrap((req, res) => {
   if (!q.get('SELECT id FROM designs WHERE id=?', req.body.design_id)) return bad(res, 'Choose a design');
@@ -338,6 +415,7 @@ app.post('/api/batches', wrap((req, res) => {
   ok(res, { id: r.lastInsertRowid });
 }));
 app.put('/api/batches/:id', wrap((req, res) => {
+  if (!q.get('SELECT id FROM designs WHERE id=?', req.body.design_id)) return bad(res, 'Choose a design');
   q.run(`UPDATE batches SET ${BATCH_F.map((f) => f + '=?').join(',')} WHERE id=?`, ...batchVals(req.body), req.params.id);
   ok(res, { ok: true });
 }));
@@ -346,7 +424,7 @@ app.delete('/api/batches/:id', wrap((req, res) => { q.run('DELETE FROM batches W
 /* ---------- payouts ---------- */
 app.get('/api/payouts', wrap((req, res) => ok(res, q.all('SELECT p.*, a.name affiliate, a.code affiliate_code, a.upi_id FROM payouts p JOIN affiliates a ON a.id=p.affiliate_id ORDER BY p.period DESC, p.id DESC'))));
 app.post('/api/payouts/generate', adminOnly, wrap((req, res) => {
-  const period = req.body.period || today().slice(0, 7);
+  const period = isMonth(req.body.period) ? req.body.period : today().slice(0, 7);
   let created = 0;
   for (const a of q.all('SELECT id FROM affiliates')) {
     if (q.get('SELECT 1 FROM payouts WHERE affiliate_id=? AND period=?', a.id, period)) continue;
@@ -359,7 +437,7 @@ app.post('/api/payouts/generate', adminOnly, wrap((req, res) => {
   ok(res, { created, period });
 }));
 app.put('/api/payouts/:id/pay', adminOnly, wrap((req, res) => {
-  q.run(`UPDATE payouts SET status='paid', paid_on=?, method=?, reference=? WHERE id=?`, today(), req.body.method || 'UPI', req.body.reference || null, req.params.id);
+  q.run(`UPDATE payouts SET status='paid', paid_on=?, method=?, reference=? WHERE id=?`, today(), oneOf(req.body.method, ['UPI', 'Bank transfer'], 'UPI'), text(req.body.reference, 80), req.params.id);
   ok(res, { ok: true });
 }));
 
@@ -371,34 +449,49 @@ app.get('/api/targets', wrap((req, res) => {
   ok(res, t.map((r) => ({ ...r, actual_units: m[r.month]?.units || 0, actual_revenue: m[r.month]?.revenue || 0 })));
 }));
 app.put('/api/targets/:month', wrap((req, res) => {
+  if (!isMonth(req.params.month)) return bad(res, 'Month must look like 2026-12');
   q.run('INSERT INTO targets (month,target_units,target_revenue) VALUES (?,?,?) ON CONFLICT(month) DO UPDATE SET target_units=excluded.target_units, target_revenue=excluded.target_revenue',
-    req.params.month, num(req.body.target_units), num(req.body.target_revenue));
+    req.params.month, Math.max(0, Math.round(num(req.body.target_units))), Math.max(0, num(req.body.target_revenue)));
   ok(res, { ok: true });
 }));
 app.get('/api/settings', wrap((req, res) => ok(res, getSettings())));
-app.put('/api/settings', adminOnly, wrap((req, res) => {
-  for (const k of ['tiers', 'return_window_days', 'brand']) if (req.body[k] !== undefined)
-    q.run('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', k, JSON.stringify(req.body[k]));
-  ok(res, getSettings());
-}));
-app.get('/api/users', adminOnly, wrap((req, res) => ok(res, q.all('SELECT id,name,email,role FROM users'))));
+
+/* ---------- team logins ---------- */
+const EMAIL_RE = /^[^\s@<>"']{1,64}@[^\s@<>"']{1,190}\.[a-z]{2,}$/i;
+app.get('/api/users', adminOnly, wrap((req, res) => ok(res, q.all('SELECT id,name,email,role,must_change FROM users ORDER BY role, name'))));
+// Add a member: the server makes a strong temporary password and shows it once.
 app.post('/api/users', adminOnly, wrap((req, res) => {
-  const { name, email, password, role } = req.body || {};
-  if (!name || !email || !password || password.length < 8) return bad(res, 'Name, email and a password of 8+ characters are required');
-  try { q.run('INSERT INTO users (name,email,password,role,must_change) VALUES (?,?,?,?,1)', name, email.toLowerCase().trim(), hash(password), role === 'admin' ? 'admin' : 'team'); ok(res, { ok: true }); }
-  catch (e) { bad(res, 'Email already exists'); }
+  const b = req.body || {}, email = String(b.email || '').toLowerCase().trim();
+  if (!b.name || !String(b.name).trim()) return bad(res, 'Enter a name');
+  if (!EMAIL_RE.test(email)) return bad(res, 'Enter a valid email');
+  if (q.get('SELECT 1 FROM users WHERE email=?', email)) return bad(res, 'This email already has a login');
+  const temp = tempPassword();
+  q.run('INSERT INTO users (name,email,password,role,must_change) VALUES (?,?,?,?,1)', text(b.name, 80).trim(), email, hash(temp), b.role === 'admin' ? 'admin' : 'team');
+  ok(res, { ok: true, temp_password: temp });
+}));
+// Reset someone's password: new temporary password, old sessions stop working.
+app.post('/api/users/:id/reset', adminOnly, wrap((req, res) => {
+  const u = q.get('SELECT id FROM users WHERE id=?', req.params.id);
+  if (!u) return bad(res, 'Not found', 404);
+  if (u.id === req.user.id) return bad(res, 'Use "Change my password" for your own account');
+  const temp = tempPassword();
+  q.run('UPDATE users SET password=?, must_change=1 WHERE id=?', hash(temp), u.id);
+  ok(res, { ok: true, temp_password: temp });
 }));
 app.delete('/api/users/:id', adminOnly, wrap((req, res) => {
-  if (+req.params.id === req.user.id) return bad(res, 'You cannot delete yourself');
+  if (+req.params.id === req.user.id) return bad(res, 'You cannot remove yourself');
+  q.run('UPDATE tasks SET assignee_id=NULL WHERE assignee_id=?', req.params.id);
   q.run('DELETE FROM users WHERE id=?', req.params.id); ok(res, { ok: true });
 }));
 app.post('/api/password', wrap((req, res) => {
   const u = q.get('SELECT * FROM users WHERE id=?', req.user.id), next = String(req.body.next || '');
   if (!verify(String(req.body.current || ''), u.password)) return bad(res, 'Current password is wrong');
-  if (next.length < 8) return bad(res, 'New password must be 8+ characters');
+  if (next.length < 8 || next.length > 128) return bad(res, 'New password must be 8 to 128 characters');
   if (!/[A-Za-z]/.test(next) || !/[0-9]/.test(next)) return bad(res, 'Use letters and numbers in the password');
   if (next === String(req.body.current)) return bad(res, 'Choose a different password');
+  if (next.toLowerCase().includes(u.email.split('@')[0].toLowerCase()) || /qalaika/i.test(next)) return bad(res, 'Do not use your name or "qalaika" in the password');
   q.run('UPDATE users SET password=?, must_change=0 WHERE id=?', hash(next), u.id);
+  setSession(req, res, q.get('SELECT * FROM users WHERE id=?', u.id)); // keep this device signed in, log out the others
   ok(res, { ok: true });
 }));
 /* ---------- dashboard analytics ---------- */
@@ -490,15 +583,16 @@ app.post('/api/tasks', adminOnly, wrap((req, res) => {
   if (!b.title || !String(b.title).trim()) return bad(res, 'Task title is required');
   if (!q.get('SELECT id FROM users WHERE id=?', b.assignee_id)) return bad(res, 'Choose who the task is for');
   const r = q.run(`INSERT INTO tasks (code,title,description,assignee_id,created_by,created_at,deadline,base_points,priority,status) VALUES (?,?,?,?,?,?,?,?,?,?)`,
-    nextCode('tasks', 'TSK', 3), String(b.title).trim(), b.description || null, b.assignee_id, req.user.id, nowIso(), b.deadline || null,
+    nextCode('tasks', 'TSK', 3), String(b.title).trim().slice(0, 200), text(b.description, 2000), b.assignee_id, req.user.id, nowIso(), isoOr(b.deadline),
     Math.max(0, Math.round(num(b.base_points, 10))), ['low', 'normal', 'high'].includes(b.priority) ? b.priority : 'normal', 'todo');
   ok(res, taskById(r.lastInsertRowid));
 }));
 app.put('/api/tasks/:id', adminOnly, wrap((req, res) => {
   const t = taskById(req.params.id); if (!t) return bad(res, 'Not found', 404);
   const b = req.body || {};
+  if (b.assignee_id && !q.get('SELECT id FROM users WHERE id=?', b.assignee_id)) return bad(res, 'Choose who the task is for');
   q.run('UPDATE tasks SET title=?, description=?, assignee_id=?, deadline=?, base_points=?, priority=? WHERE id=?',
-    String(b.title || t.title).trim(), b.description ?? t.description, b.assignee_id || t.assignee_id, b.deadline === undefined ? t.deadline : (b.deadline || null),
+    String(b.title || t.title).trim().slice(0, 200), b.description === undefined ? t.description : text(b.description, 2000), b.assignee_id || t.assignee_id, b.deadline === undefined ? t.deadline : isoOr(b.deadline),
     Math.max(0, Math.round(num(b.base_points, t.base_points))), ['low', 'normal', 'high'].includes(b.priority) ? b.priority : t.priority, t.id);
   ok(res, taskById(t.id));
 }));
@@ -511,22 +605,22 @@ app.post('/api/tasks/:id/start', wrap((req, res) => {
 app.post('/api/tasks/:id/submit', wrap((req, res) => {
   const t = taskById(req.params.id); if (!t || !canSee(req, t)) return bad(res, 'Not found', 404);
   if (!['todo', 'in_progress'].includes(t.status)) return bad(res, 'This task is not open');
-  q.run("UPDATE tasks SET status='submitted', submitted_at=?, submit_note=? WHERE id=?", nowIso(), (req.body && req.body.note) || null, t.id);
+  q.run("UPDATE tasks SET status='submitted', submitted_at=?, submit_note=? WHERE id=?", nowIso(), text(req.body && req.body.note, 1000), t.id);
   ok(res, taskById(t.id));
 }));
 app.post('/api/tasks/:id/approve', adminOnly, wrap((req, res) => {
   const t = taskById(req.params.id); if (!t) return bad(res, 'Not found', 404);
   if (t.status !== 'submitted') return bad(res, 'Only submitted tasks can be approved');
   const sc = scoreTask(t, t.submitted_at), b = req.body || {};
-  const pts = b.points === '' || b.points == null ? sc.points : Math.round(num(b.points, sc.points));
+  const pts = b.points === '' || b.points == null ? sc.points : Math.max(-1000, Math.min(1000, Math.round(num(b.points, sc.points))));
   q.run("UPDATE tasks SET status='approved', approved_at=?, admin_note=?, awarded_points=?, outcome=?, bonus=?, penalty=?, days_late=? WHERE id=?",
-    nowIso(), b.note || null, pts, sc.outcome, sc.bonus, sc.penalty, sc.days_late, t.id);
+    nowIso(), text(b.note, 1000), pts, sc.outcome, sc.bonus, sc.penalty, sc.days_late, t.id);
   ok(res, taskById(t.id));
 }));
 app.post('/api/tasks/:id/reject', adminOnly, wrap((req, res) => {
   const t = taskById(req.params.id); if (!t) return bad(res, 'Not found', 404);
   if (t.status !== 'submitted') return bad(res, 'Only submitted tasks can be sent back');
-  q.run("UPDATE tasks SET status='in_progress', submitted_at=NULL, admin_note=? WHERE id=?", (req.body && req.body.note) || 'Please redo.', t.id);
+  q.run("UPDATE tasks SET status='in_progress', submitted_at=NULL, admin_note=? WHERE id=?", text(req.body && req.body.note, 1000) || 'Please redo.', t.id);
   ok(res, taskById(t.id));
 }));
 app.delete('/api/tasks/:id', adminOnly, wrap((req, res) => { q.run('DELETE FROM tasks WHERE id=?', req.params.id); ok(res, { ok: true }); }));
@@ -549,32 +643,31 @@ app.get('/api/team/leaderboard', wrap((req, res) => {
 }));
 
 /* ---------- savings (admin only, enforced by the team guard) ---------- */
+const SAVING_CATS = ['Business fund', 'Emergency', 'Investment', 'Personal', 'Other'];
+const savingVals = (b) => {
+  const amt = num(b.amount);
+  if (amt <= 0 || amt > 1e9) throw userError('Enter an amount above 0');
+  return [dateOr(b.entry_date, today()), amt, b.kind === 'used' ? 'used' : 'saved', oneOf(b.category, SAVING_CATS, 'Business fund'), text(b.note, 300)];
+};
 app.get('/api/savings', wrap((req, res) => ok(res, q.all('SELECT * FROM savings ORDER BY entry_date DESC, id DESC'))));
 app.post('/api/savings', wrap((req, res) => {
-  const b = req.body || {}, amt = num(b.amount);
-  if (amt <= 0) return bad(res, 'Enter an amount above 0');
-  const r = q.run('INSERT INTO savings (entry_date,amount,kind,category,note,created_by) VALUES (?,?,?,?,?,?)',
-    b.entry_date || today(), amt, b.kind === 'used' ? 'used' : 'saved', b.category || 'Business fund', b.note || null, req.user.id);
+  const r = q.run('INSERT INTO savings (entry_date,amount,kind,category,note,created_by) VALUES (?,?,?,?,?,?)', ...savingVals(req.body || {}), req.user.id);
   ok(res, q.get('SELECT * FROM savings WHERE id=?', r.lastInsertRowid));
 }));
 app.put('/api/savings/:id', wrap((req, res) => {
-  const b = req.body || {}, amt = num(b.amount);
-  if (amt <= 0) return bad(res, 'Enter an amount above 0');
-  q.run('UPDATE savings SET entry_date=?, amount=?, kind=?, category=?, note=? WHERE id=?', b.entry_date || today(), amt, b.kind === 'used' ? 'used' : 'saved', b.category || 'Business fund', b.note || null, req.params.id);
+  q.run('UPDATE savings SET entry_date=?, amount=?, kind=?, category=?, note=? WHERE id=?', ...savingVals(req.body || {}), req.params.id);
   ok(res, { ok: true });
 }));
 app.delete('/api/savings/:id', wrap((req, res) => { q.run('DELETE FROM savings WHERE id=?', req.params.id); ok(res, { ok: true }); }));
 
-// admin: reset a team member's password / edit name+email
-app.put('/api/users/:id', adminOnly, wrap((req, res) => {
-  const b = req.body || {}, u = q.get('SELECT * FROM users WHERE id=?', req.params.id);
-  if (!u) return bad(res, 'Not found', 404);
-  try {
-    q.run('UPDATE users SET name=?, email=? WHERE id=?', b.name || u.name, (b.email || u.email).toLowerCase().trim(), u.id);
-    if (b.password) { if (String(b.password).length < 8) return bad(res, 'Password must be 8+ characters'); q.run('UPDATE users SET password=?, must_change=1 WHERE id=?', hash(b.password), u.id); }
-    ok(res, { ok: true });
-  } catch (e) { bad(res, 'Email already exists'); }
-}));
 app.use('/api', (req, res) => bad(res, 'Not found', 404));
+// Last stop for errors (bad JSON, too-big uploads...): short message, never a stack trace.
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  if (err.code === 'LIMIT_FILE_SIZE') return bad(res, 'Image is too big (max 6 MB)', 413);
+  if (err.type === 'entity.too.large') return bad(res, 'Request is too big', 413);
+  if (err.type === 'entity.parse.failed' || err.status === 400) return bad(res, 'Bad request', 400);
+  console.error(err); bad(res, 'Something went wrong. Please try again.', 500);
+});
 
 module.exports = app;

@@ -83,7 +83,7 @@ const firstExisting = (list) => list.find((f) => fs.existsSync(f)) || null;
 
 let SQL = null, db = null, version = null, dirty = false, opening = null;
 
-const hashPw = (pw, salt = crypto.randomBytes(8).toString('hex')) => salt + ':' + crypto.scryptSync(pw, salt, 32).toString('hex');
+const hashPw = (pw, salt = crypto.randomBytes(16).toString('hex')) => salt + ':' + crypto.scryptSync(pw, salt, 32).toString('hex');
 
 function prepareDb() {
   db.run('PRAGMA foreign_keys = ON');
@@ -152,8 +152,10 @@ function getSettings() {
   return out;
 }
 
-// secret used to sign login cookies (created once, kept in the database)
+// Secret used to sign login cookies. Best: set SESSION_SECRET in Netlify (Site settings > Environment variables).
+// Otherwise a random one is created once per deployment and kept in the live database (never in the repo).
 function sessionSecret() {
+  if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 32) return process.env.SESSION_SECRET;
   const r = q.get("SELECT value FROM settings WHERE key='session_secret'");
   if (r) return JSON.parse(r.value);
   const s = crypto.randomBytes(32).toString('hex');
