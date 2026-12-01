@@ -2,10 +2,16 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Qalaika CRM</title>
 <meta name="theme-color" content="#8a1c20">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Qalaika">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,400&display=swap" rel="stylesheet">
@@ -14,7 +20,7 @@
 <body>
 
 <section id="login" class="hidden">
-  <div class="login-art linen"><img src="/img/logo.jpg" alt="Qalaika. every thread narrates a story"></div>
+  <div class="login-art linen"><div class="art-q" role="img" aria-label="Qalaika">Q<i></i></div><div class="art-tag">every thread narrates a story</div></div>
   <div class="login-pane">
     <form class="login-card" id="loginForm">
       <div class="mark">Q.</div>
@@ -32,7 +38,7 @@
   <aside id="side" class="linen">
     <div class="brand"><div class="q">Q<i></i></div><div class="t">every thread narrates a story</div></div>
     <nav class="nav" id="nav"></nav>
-    <div class="side-foot"><div id="who" style="margin-bottom:4px"></div><a id="logout">Sign out</a></div>
+    <div class="side-foot"><div id="who" style="margin-bottom:6px"></div><a id="install" class="hidden">Install app</a><a id="logout">Sign out</a></div>
   </aside>
   <main>
     <div class="head">
@@ -47,6 +53,7 @@
     </div>
     <div id="view"></div>
   </main>
+  <nav id="tabbar" class="tabbar"></nav>
 </div>
 
 <div id="toast"></div>

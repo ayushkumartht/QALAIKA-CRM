@@ -592,7 +592,7 @@ async function pSettings() {
      <label class="muted" style="display:grid;gap:4px;font-size:12px;margin:10px 0">Return window (days)<input type="number" id="rw" value="${S.return_window_days}"></label>
      ${admin ? '<button class="btn brand" id="saveS">Save</button>' : '<span class="hint">Only admins can change settings.</span>'}</div>
    <div class="card"><h3>Change my password</h3><div class="sub">Signed in as ${esc(ME.email)}</div>
-     <div class="form"><label class="full">Current password<input type="password" id="pc"></label><label class="full">New password (6+ characters)<input type="password" id="pn"></label></div><br><button class="btn" id="chPw">Update password</button></div>
+     <div class="form"><label class="full">Current password<input type="password" id="pc"></label><label class="full">New password (8+ characters, letters and numbers)<input type="password" id="pn"></label></div><br><button class="btn" id="chPw">Update password</button></div>
    ${admin ? `<div class="card"><h3>Team logins</h3><div class="sub">Admins edit everything. Team members cannot change settings, delete orders or pay out.</div>
      <table><tbody>${users.map((u) => `<tr><td>${esc(u.name)}<br><span class="muted">${esc(u.email)}</span></td><td>${tag(u.role === 'admin' ? 'active' : 'draft', u.role)}</td><td><button class="btn ghost sm" data-pw="${u.id}">Reset password</button> ${u.email === ME.email ? '' : `<button class="btn danger sm" data-du="${u.id}">Remove</button>`}</td></tr>`).join('')}</tbody></table><br>
      <div class="form"><label>Name<input id="un"></label><label>Email<input id="ue" type="email"></label><label>Password<input id="up" type="password"></label><label>Role<select id="ur"><option value="team">Team</option><option value="admin">Admin</option></select></label></div><br><button class="btn" id="addU">Add user</button></div>` : ''}
@@ -602,7 +602,7 @@ async function pSettings() {
   });
   $('#chPw').onclick = guard(async () => { await api('/password', { method: 'POST', body: { current: $('#pc').value, next: $('#pn').value } }); toast('Password updated'); $('#pc').value = $('#pn').value = ''; });
   const au = $('#addU'); if (au) au.onclick = guard(async () => { await api('/users', { method: 'POST', body: { name: $('#un').value, email: $('#ue').value, password: $('#up').value, role: $('#ur').value } }); toast('User added'); render(); });
-  view().querySelectorAll('[data-pw]').forEach((b) => (b.onclick = () => { const u = users.find((x) => x.id == b.dataset.pw); const F = [{ k: 'password', label: 'New password for ' + u.name + ' (6+ characters)', t: 'text', full: 1 }]; drawer('Reset password', formHTML(F, {}), { saveLabel: 'Set password', onSave: async (el, close) => { await api('/users/' + u.id, { method: 'PUT', body: { name: u.name, email: u.email, password: readForm(el, F).password } }); close(); toast('Password changed'); } }); }));
+  view().querySelectorAll('[data-pw]').forEach((b) => (b.onclick = () => { const u = users.find((x) => x.id == b.dataset.pw); const F = [{ k: 'password', label: 'New password for ' + u.name + ' (8+ characters)', t: 'text', full: 1 }]; drawer('Reset password', formHTML(F, {}), { saveLabel: 'Set password', onSave: async (el, close) => { await api('/users/' + u.id, { method: 'PUT', body: { name: u.name, email: u.email, password: readForm(el, F).password } }); close(); toast('Password changed'); } }); }));
   view().querySelectorAll('[data-du]').forEach((b) => (b.onclick = guard(async () => { if (confirmDo('Remove this user?')) { await api('/users/' + b.dataset.du, { method: 'DELETE' }); render(); } })));
 }
 
@@ -771,6 +771,45 @@ function savingForm(s) {
   } });
 }
 
+/* ---------- mobile bottom tab bar ---------- */
+const TAB_ICONS = {
+  dashboard: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
+  orders: '<path d="M6 7h12l-1 13H7L6 7z"/><path d="M9 7a3 3 0 0 1 6 0"/>',
+  designs: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 9"/>',
+  tasks: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/>',
+  leaderboard: '<path d="M5 20V12M12 20V5M19 20v-9"/>',
+  settings: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
+  more: '<circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/>',
+};
+function drawTabs() {
+  const keys = ME.role === 'admin' ? ['dashboard', 'orders', 'designs', 'tasks'] : ['tasks', 'leaderboard', 'settings'], lab = Object.fromEntries(NAV);
+  $('#tabbar').innerHTML = keys.map((k) => `<a data-k="${k}" class="${k === current ? 'on' : ''}"><svg viewBox="0 0 24 24">${TAB_ICONS[k]}</svg><span>${lab[k]}</span></a>`).join('')
+    + `<a data-more><svg viewBox="0 0 24 24">${TAB_ICONS.more}</svg><span>More</span></a>`;
+  $('#tabbar').querySelectorAll('a[data-k]').forEach((a) => (a.onclick = () => go(a.dataset.k)));
+  $('#tabbar').querySelector('[data-more]').onclick = () => $('#side').classList.toggle('open');
+}
+
+/* ---------- first login: choose your own password ---------- */
+function passwordGate() {
+  return new Promise((resolve) => {
+    const el = document.createElement('div'); el.className = 'gate';
+    el.innerHTML = `<form class="box"><div class="logo" style="font:600 40px var(--logo);color:var(--crimson)">Q.</div><h2>Set your own password</h2>
+      <div class="hint">For safety, choose a new password before you continue. Use 8+ characters with letters and numbers.</div>
+      <input type="password" id="g0" placeholder="Current (temporary) password" autocomplete="current-password" required>
+      <input type="password" id="g1" placeholder="New password" autocomplete="new-password" required>
+      <input type="password" id="g2" placeholder="Repeat new password" autocomplete="new-password" required>
+      <button class="btn brand" type="submit">Save password</button><a id="gout" class="hint" style="cursor:pointer;text-align:center">Sign out</a></form>`;
+    document.body.appendChild(el);
+    el.querySelector('form').onsubmit = async (e) => {
+      e.preventDefault();
+      const [a, b, c] = ['g0', 'g1', 'g2'].map((i) => el.querySelector('#' + i).value);
+      if (b !== c) return toast('The two new passwords do not match', true);
+      try { await api('/password', { method: 'POST', body: { current: a, next: b } }); el.remove(); toast('Password saved'); resolve(); }
+      catch (err) { toast(err.message, true); }
+    };
+    el.querySelector('#gout').onclick = async () => { await fetch('/api/logout', { method: 'POST' }); location.reload(); };
+  });
+}
 /* =============================================================
    SHELL
    ============================================================= */
@@ -780,6 +819,7 @@ async function render() {
   $('#nav').innerHTML = navFor().map(([k, v]) => `<a data-k="${k}" class="${k === current ? 'on' : ''}">${v}</a>`).join('');
   $('#nav').querySelectorAll('a').forEach((a) => (a.onclick = () => go(a.dataset.k)));
   $('#title').textContent = NAV.find((n) => n[0] === current)[1];
+  drawTabs();
   setActions('');
   try { await PAGES[current](); } catch (e) { if (e.message !== 'Please log in') view().innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
@@ -788,6 +828,7 @@ function showLogin() { $('#app').classList.add('hidden'); $('#login').classList.
 async function boot() {
   try { ME = await api('/me'); } catch { return showLogin(); }
   $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
+  if (ME.must_change) { await passwordGate(); ME.must_change = false; }
   $('#who').textContent = ME.name + ' · ' + ME.role;
   const h = location.hash.slice(1); current = allowed(h) ? h : (ME.role === 'admin' ? 'dashboard' : 'tasks');
   render();
@@ -799,6 +840,12 @@ $('#loginForm').onsubmit = async (e) => {
 };
 $('#logout').onclick = async () => { await fetch('/api/logout', { method: 'POST' }); showLogin(); };
 $('#menuBtn').onclick = () => $('#side').classList.toggle('open');
+document.querySelector('main').addEventListener('click', () => $('#side').classList.remove('open'));
 window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (ME && allowed(h) && h !== current) { current = h; render(); } });
 boot();
 
+// install as an app + offline-friendly shell
+let installEvt = null;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; $('#install').classList.remove('hidden'); });
+$('#install').onclick = async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice; installEvt = null; $('#install').classList.add('hidden'); };
+if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
