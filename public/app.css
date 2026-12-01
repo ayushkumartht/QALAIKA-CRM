@@ -318,3 +318,17 @@ td.num,th.num{text-align:right}
 .login-pane.motif:before{top:-14%;right:-20%}
 .login-pane.motif:after{bottom:-18%;left:-22%}
 @media(max-width:900px){.motif:before,.motif:after{width:90vw}.gate-card{padding:24px 20px}}
+/* Instagram Studio: AI */
+.need{display:inline-block;font:600 10px var(--sans);letter-spacing:.04em;text-transform:uppercase;background:var(--crimson);color:#fff;border-radius:99px;padding:1px 8px;margin-left:6px;vertical-align:middle}
+.needbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#fdecea;color:#8f2a24;padding:10px 16px;font-size:13px;border-bottom:1px solid #f0c6c2}
+.aicard code{background:var(--blush);padding:1px 6px;border-radius:6px}
+.aihead{display:flex;justify-content:space-between;gap:16px;align-items:flex-start}
+.aiscore{display:flex;align-items:baseline;gap:2px;background:var(--blush);border-radius:14px;padding:8px 14px;color:var(--crimson)}
+.aiscore b{font:700 26px var(--sans)}.aiscore span{font-size:12px}
+.airep h4{font:600 12px var(--sans);text-transform:uppercase;letter-spacing:.08em;color:var(--crimson);margin:16px 0 6px}
+.airep ul,.airep ol{margin:0;padding-left:18px;display:grid;gap:4px;font-size:13px}
+.aicols{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:4px 24px}
+.ideas{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px}
+.idea{background:var(--cream);border:1px solid var(--line);border-radius:12px;padding:12px;display:grid;gap:6px;font-size:13px;align-content:start}
+.idea .cap{background:#fff;border-radius:8px;padding:8px 10px;white-space:pre-wrap}
+.idea small{color:var(--muted)}
