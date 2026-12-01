@@ -7,7 +7,7 @@ This page says what protects the CRM and what **you** must do.
 1. **Keep the GitHub repo private.** It contains `server/starter.sqlite`, the starting data of your business.
 2. **Choose your own password at first login.** Everyone is forced to, but do it properly: long, with letters and numbers.
 3. **Send temporary passwords privately** (not in a group chat). They work once.
-4. **Set `SESSION_SECRET`** in Netlify (see [Deploy](04-deploy-netlify.md)).
+4. **Set `SESSION_SECRET`** in Vercel (see [Deploy](04-deploy-vercel.md)).
 5. **Never share** `IG_APP_SECRET`. If it leaks, make a new one in the Meta app and press *Disconnect* then *Connect* in Instagram Studio.
 6. **Remove logins** of people who leave the team (Settings → Team logins → Remove).
 
@@ -47,8 +47,8 @@ This page says what protects the CRM and what **you** must do.
 ## Known limits
 
 - **No second factor (2FA).** Not added yet. Instead there are strong passwords, lockout and forced first-login change. It can be added later.
-- The lockout counter lives in server memory. On Netlify each warm instance counts separately, so the limit is a strong slowdown rather than an exact wall.
-- Anyone with your Netlify or GitHub account has full access. Protect those accounts with 2FA.
+- The lockout counter lives in server memory. On Vercel each warm instance counts separately, so the limit is a strong slowdown rather than an exact wall.
+- Anyone with your Vercel, Upstash or GitHub account has full access. Protect those accounts with 2FA.
 - Passwords once shared in chat should be considered used. They are one-time anyway.
 
 ## If something goes wrong

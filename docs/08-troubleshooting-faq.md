@@ -46,10 +46,10 @@ There is nothing to show for that period or filter yet.
 Open Instagram Studio → Setup and finish the steps.
 
 **The Connect button is greyed out**
-One of `IG_APP_ID`, `IG_APP_SECRET`, `IG_VERIFY_TOKEN` is missing in Netlify. The Setup page lists which one. Redeploy after adding.
+One of `IG_APP_ID`, `IG_APP_SECRET`, `IG_VERIFY_TOKEN` is missing in Vercel. The Setup page lists which one. Redeploy after adding.
 
 **Meta says "Callback URL or verify token could not be validated"**
-Check that `IG_VERIFY_TOKEN` in Netlify is exactly the text you typed in Meta, that you redeployed, and that the callback URL is the one shown in the Setup tab.
+Check that `IG_VERIFY_TOKEN` in Vercel is exactly the text you typed in Meta, that you redeployed, and that the callback URL is the one shown in the Setup tab.
 
 **DMs do not appear in the Inbox**
 Only messages received after connecting appear. Check the Setup tab shows *DM/comment notifications: on* (use "Turn on DM notifications again"), and that you subscribed to **messages** and **comments** in the Meta app.
@@ -72,7 +72,7 @@ Check *Automations → Auto replies are ON*. Check that the Instagram login has 
 ## Deploy
 
 **The site shows "Database not available"**
-Reload after a moment. If it keeps happening, check the Netlify function log. Netlify Blobs must be enabled for the site (it is by default).
+Reload after a moment. If it keeps happening, check the Vercel function log (Project > Logs). Make sure the Upstash Redis and Blob stores are connected to the project and you redeployed after connecting.
 
 **Photos disappeared after I ran it locally**
 Local `uploads/` and the online photo store are separate places. Upload photos on the live site for the live site.
@@ -86,7 +86,7 @@ A deploy never changes your live data. The starter data is used only the very fi
 - **No 2FA** yet.
 - **Last write wins** when two people save at the same moment.
 - The Instagram flow has been tested against a **simulated** Meta API only, not yet against a real Meta app.
-- The live Netlify deployment has not yet been tested end to end by the developer. Run through the sign-in, order, photo upload and task flow once after the first deploy.
+- The live Vercel deployment has not yet been tested end to end by the developer (it was tested with simulated Upstash and Blob). Run through the sign-in, order, photo upload and task flow once after the first deploy.
 - Inbox and insights only start from the day Instagram is connected.
 
 ## Still stuck?

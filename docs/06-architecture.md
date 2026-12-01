@@ -10,8 +10,8 @@ For developers.
 | Charts | Chart.js (bundled in `public/vendor/`) |
 | Backend | Node.js + Express |
 | Database | SQLite through **sql.js** (WebAssembly). It lives in memory and is saved after every change. |
-| Storage | Local files in development. **Netlify Blobs** online. |
-| Hosting | Netlify (static files + one function + one scheduled function) |
+| Storage | Local files in development. Online: database in **Upstash Redis**, photos in **Vercel Blob** |
+| Hosting | Vercel (static files + one function + one daily cron) |
 | Fonts | Inter (text), Playfair Display (the Q. logo and tagline) |
 
 ## Folders
@@ -20,14 +20,14 @@ For developers.
 qalaika-crm/
 ├─ server/
 │  ├─ app.js          Express app: auth, roles, all CRM API routes
-│  ├─ instagram.js    Instagram Studio: connect, sync, webhook, rules, inbox
+│  ├─ instagram.js    Instagram Studio: connect, sync, webhook, rules, inbox, AI replies
+│  ├─ ai.js           Groq AI: smart DM replies and growth report
 │  ├─ db.js           SQLite schema, migrations, helpers (q.get / q.all / q.run)
-│  ├─ storage.js      Saves the database file and photos (local or Netlify Blobs)
+│  ├─ storage.js      Saves the database file and photos (local files, or Upstash Redis + Vercel Blob)
 │  ├─ index.js        Local dev server (adds static files, port 4310)
 │  └─ starter.sqlite  First-run data
-├─ netlify/functions/
-│  ├─ api.js          Wraps the Express app as a Netlify Function
-│  └─ ig-daily.js     Daily job (token renewal + follower snapshot)
+├─ api/
+│  └─ index.js        Vercel entry point (exports the Express app)
 ├─ public/
 │  ├─ index.html      CRM shell and login
 │  ├─ instagram.html  Instagram Studio window
@@ -38,16 +38,16 @@ qalaika-crm/
 │  ├─ sw.js, manifest.webmanifest, icons/   Install-as-app files
 │  └─ img/            Block-print and mandala background art
 ├─ docs/              This documentation
-├─ netlify.toml       Build, redirects, headers, schedule
+├─ vercel.json        Output folder, rewrites, headers, daily cron
 └─ package.json
 ```
 
 ## How a request flows
 
-1. The browser calls `/api/...`. On Netlify, a redirect sends it to the `api` function.
+1. The browser calls `/api/...`. On Vercel, a rewrite in `vercel.json` sends it to `api/index.js`.
 2. Middleware order in `server/app.js`: security headers → CSRF check → JSON parser (keeps the raw body for webhook signatures) → **load the database** → public routes (login, Instagram webhook) → **login check** → force-password-change check → **team role guard** → admin routes → CRM routes → 404 and error handler.
 3. After a request that changed data, the database file is saved **before** the answer is sent.
-4. On Netlify, every request first checks whether another instance saved a newer database and reloads if so.
+4. On Vercel, every request first checks whether another instance saved a newer database and reloads if so.
 
 ## Database tables
 

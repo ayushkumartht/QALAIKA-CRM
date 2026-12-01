@@ -8,7 +8,7 @@ Qalaika CRM is the team's one place for **orders, designs, affiliates, productio
 
 | If you are... | Start with |
 |---|---|
-| The owner / admin | [User guide](02-user-guide.md), then [Deploy](04-deploy-netlify.md) |
+| The owner / admin | [User guide](02-user-guide.md), then [Deploy](04-deploy-vercel.md) |
 | A team member (Avika, Anshika, Bhavya...) | [User guide: Team members](02-user-guide.md#for-team-members) |
 | Setting up Instagram | [Instagram Studio](03-instagram-studio.md) |
 | A developer | [Architecture](06-architecture.md) |
@@ -20,7 +20,7 @@ Qalaika CRM is the team's one place for **orders, designs, affiliates, productio
 | 1 | [Overview](01-overview.md) | What the CRM does, who can see what |
 | 2 | [User guide](02-user-guide.md) | Step-by-step use of every page |
 | 3 | [Instagram Studio](03-instagram-studio.md) | Connect Instagram, growth numbers, inbox, auto-replies |
-| 4 | [Deploy on Netlify](04-deploy-netlify.md) | Run locally, put it online, environment variables, install as an app |
+| 4 | [Deploy on Vercel](04-deploy-vercel.md) | Run locally, put it online, environment variables, install as an app |
 | 5 | [Security](05-security.md) | How logins and data are protected, and what you must do |
 | 6 | [Architecture](06-architecture.md) | Folders, database tables, API list, how it stores data |
 | 7 | [Business rules](07-business-rules.md) | Exact formulas: revenue, profit, commission, points |

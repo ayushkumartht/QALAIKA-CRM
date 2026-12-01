@@ -2,11 +2,17 @@
 
 Newest first. Dates are all 2026-12-01 (built in one working session).
 
+## Moved from Netlify to Vercel, and AI
+- Hosting moved to **Vercel**: Express runs as one Vercel Function, database in **Upstash Redis**, photos in **Vercel Blob**, daily **Vercel Cron**. Netlify files removed.
+- **AI (Groq)**: smart DM replies from the live catalogue and brand notes, with "Needs you" hand-off, daily caps and a test box; AI growth report with post ideas and a 7-day plan (also every Monday).
+- Default AI model is `openai/gpt-oss-20b` because Groq's old Llama models were shut down in August 2026.
+- The first-login password screen and login screens use block-print and mandala art.
+
 ## Instagram Studio
 - Connect Instagram with Business Login; the token is stored encrypted and renews itself.
 - Growth, Posts, Inbox, Automations and Setup tabs in a separate window.
 - DM and comment webhooks with signature check; keyword, welcome, fallback and comment-to-DM rules; reply window and spam guards.
-- Daily Netlify job for token renewal and follower history.
+- Daily Vercel Cron job for token renewal, follower history and the Monday AI report.
 - Shared helpers moved to `core.js`.
 
 ## Login and security
@@ -33,8 +39,8 @@ Newest first. Dates are all 2026-12-01 (built in one working session).
 - Settings page redesigned; unused Customers page removed from the menu.
 
 ## Foundation
-- Node + Express API, SQLite (sql.js), storage in local files or Netlify Blobs.
-- Netlify Function wrapper and `netlify.toml`.
+- Node + Express API, SQLite (sql.js), storage in local files, or Upstash Redis + Vercel Blob online.
+- Vercel entry point (`api/index.js`) and `vercel.json`.
 - Starter database with the real designs, affiliates, first order and team.
 - Project setup, README.
 

@@ -26,15 +26,15 @@ Must be a **Business** or **Creator** account (Instagram app → Settings → Ac
 2. Add the **Instagram** product → **API setup with Instagram login**.
 3. In *App roles*, add the Qalaika Instagram as an **Instagram tester** and accept the invite in the Instagram app (Settings → Website permissions → Apps and websites → Tester invites).
 
-### 3. Add keys in Netlify
-Netlify → Site configuration → Environment variables, then redeploy.
+### 3. Add keys in Vercel
+Vercel → your project → Settings → Environment Variables, then redeploy.
 
 | Name | Value |
 |---|---|
 | `IG_APP_ID` | Instagram app ID (from *API setup with Instagram login*) |
 | `IG_APP_SECRET` | Instagram app secret (same page) |
 | `IG_VERIFY_TOKEN` | Any long secret text you invent |
-| `PUBLIC_URL` | Optional. Your site address, e.g. `https://yoursite.netlify.app` |
+| `PUBLIC_URL` | Optional. Your site address, e.g. `https://yoursite.vercel.app` |
 
 ### 4. Paste two URLs into the Meta app
 Open **Instagram Studio → Setup**. It shows the exact URLs for your site:
@@ -69,6 +69,43 @@ In a comment-DM, `{username}` is replaced by the commenter's name.
 
 Templates included: price enquiry, shipping, welcome, and comment LINK → DM.
 
+## AI (Groq)
+
+The **AI** tab adds two things. Both are optional and need `GROQ_API_KEY` (create a key at [console.groq.com/keys](https://console.groq.com/keys), add it in Vercel, redeploy).
+
+### 1. Smart DM replies
+
+Switch on **Let the AI answer DMs automatically**. When no keyword rule matches a DM, the AI writes the reply from:
+
+- your **live designs** (name, price, sizes, colours, stock, story), always up to date
+- the **brand notes** you write in the AI tab (delivery, COD, returns, payment, offers, tone)
+- the last messages of that chat, so it follows the conversation
+- the customer's language (English, Hindi or Hinglish)
+
+**Safety rules built in**
+
+- It never invents prices, stock or policies. If it does not know, it does **not** answer.
+- If the customer is upset, asks for a refund, cancellation, exchange, order status, has a payment problem, or asks anything unrelated, the AI stays silent and the chat is marked **Needs you** (red tag, listed first in the Inbox, with the reason). Reply yourself, or press *Mark as handled*.
+- It never sends payment links and never asks for card numbers, OTPs or passwords.
+- Customers cannot change its rules by typing instructions (it treats customer text as untrusted).
+- At most **6 AI replies per person per day**, and a **daily cap** for everyone (default 300). When a cap is reached, chats go to *Needs you* instead.
+- Keyword rules always win first. With AI on, the AI greets new people, so the "welcome" rule is skipped.
+- Use the **Try it** box to test what the AI would answer. Nothing is sent.
+
+> Customer messages are sent to Groq to write the reply. Mention this in your privacy note if you have one.
+
+### 2. Growth analysis report
+
+On the **Growth** tab, **Write a new report** sends your synced numbers (followers, reach, views, top posts, DM stats) to the AI and shows: a one-line headline, a score out of 10, what worked, what to fix, what your top posts have in common, **5 post ideas with ready captions** (copy button), DM tips and a 7-day plan. A new report is also written **every Monday** by the daily job. The AI only sees numbers and short captions, never your customers' chats.
+
+### Choosing a model
+
+The dropdown lists the models your Groq key can use right now. The default is `openai/gpt-oss-20b` (cheap and fast). Groq's older Llama models (`llama-3.3-70b-versatile`, `llama-3.1-8b-instant`) are listed for shutdown in August 2026, so avoid them. If a model disappears you will see "This Groq model is not available any more": pick another one.
+
+### Cost and limits
+
+Groq has a free tier with strict rate limits and a paid Developer tier. Check your limits in the Groq console. One reply or report costs a tiny fraction of a rupee. The daily cap in the AI tab protects you from surprise bills.
+
 ## Limits you cannot change (Instagram's rules)
 
 - You can reply to a DM only within **24 hours of the person's last message**. After that, reply from the Instagram app.
@@ -80,7 +117,7 @@ Templates included: price enquiry, shipping, welcome, and comment LINK → DM.
 
 ## Login and token
 
-The Instagram access token is stored **encrypted** (AES-256-GCM). The key comes from `IG_APP_SECRET`, which exists only in Netlify. The token lasts 60 days and renews itself automatically. If the app secret is changed, press **Disconnect** and connect again.
+The Instagram access token is stored **encrypted** (AES-256-GCM). The key comes from `IG_APP_SECRET`, which exists only in Vercel. The token lasts 60 days and renews itself automatically. If the app secret is changed, press **Disconnect** and connect again.
 
 ## Reference (official Meta pages)
 
