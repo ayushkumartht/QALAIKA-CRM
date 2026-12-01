@@ -230,3 +230,152 @@ app.delete('/api/affiliates/:id', wrap((req, res) => {
   ok(res, { ok: true });
 }));
 
+/* ---------- customers ---------- */
+app.get('/api/customers', wrap((req, res) => ok(res, q.all(`
+  SELECT c.*, COUNT(o.id) orders, COALESCE(SUM(o.qty*o.price-o.discount),0) total_spent, MIN(o.order_date) first_order,
+    (SELECT COALESCE(a.name, o2.channel) FROM orders o2 LEFT JOIN affiliates a ON a.id=o2.affiliate_id WHERE o2.customer_id=c.id ORDER BY o2.order_date LIMIT 1) came_via
+  FROM customers c LEFT JOIN orders o ON o.customer_id=c.id AND o.status IN ('confirmed','in_production','shipped','delivered')
+  GROUP BY c.id ORDER BY total_spent DESC`))));
+app.put('/api/customers/:id', wrap((req, res) => {
+  const b = req.body || {};
+  q.run('UPDATE customers SET name=?, email=?, instagram=?, city=?, notes=? WHERE id=?', b.name, b.email || null, b.instagram || null, b.city || null, b.notes || null, req.params.id);
+  ok(res, { ok: true });
+}));
+
+/* ---------- orders ---------- */
+function upsertCustomer(b) {
+  const phone = normPhone(b.phone);
+  if (phone.length < 10) throw new Error('Enter a valid 10 digit phone number');
+  let c = q.get('SELECT * FROM customers WHERE phone=?', phone);
+  if (!c) {
+    if (!b.customer_name) throw new Error('Customer name is required for a new customer');
+    const r = q.run('INSERT INTO customers (code,name,phone,email,instagram,city) VALUES (?,?,?,?,?,?)',
+      nextCode('customers', 'CUS', 3), b.customer_name, phone, b.email || null, b.instagram || null, b.city || null);
+    c = q.get('SELECT * FROM customers WHERE id=?', r.lastInsertRowid);
+  }
+  return c;
+}
+app.get('/api/orders', wrap((req, res) => ok(res, loadOrders())));
+app.get('/api/orders/:id', wrap((req, res) => {
+  const o = loadOrders('WHERE o.id=?', req.params.id)[0];
+  if (!o) return bad(res, 'Not found', 404);
+  o.events = q.all('SELECT status, at FROM order_events WHERE order_id=? ORDER BY id', o.id);
+  ok(res, o);
+}));
+app.post('/api/orders', wrap((req, res) => {
+  const b = req.body || {};
+  const design = q.get('SELECT * FROM designs WHERE id=?', b.design_id);
+  if (!design) return bad(res, 'Choose a design');
+  const qty = Math.max(1, Math.floor(num(b.qty, 1)));
+  const cust = upsertCustomer(b);
+  let aff = null, pct = 0, channel = b.channel || 'instagram_dm';
+  if (b.referral_code && !b.affiliate_id) aff = q.get('SELECT * FROM affiliates WHERE referral_code=?', String(b.referral_code).toUpperCase());
+  else if (b.affiliate_id) aff = q.get('SELECT * FROM affiliates WHERE id=?', b.affiliate_id);
+  const date = b.order_date || today();
+  if (aff) { pct = aff.commission_flat ?? 200; channel = 'affiliate'; }
+  const unitCost = design.cost_fabric + design.cost_embroidery + design.cost_tailoring + design.cost_packaging + design.cost_shipping + design.cost_buffer;
+  const status = ORDER_STATUSES.includes(b.status) ? b.status : 'pending';
+  const r = q.run(`INSERT INTO orders (code,order_date,customer_id,design_id,size,qty,price,unit_cost,discount,channel,affiliate_id,commission_flat,status,payment,tracking_no,notes,delivered_on)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    nextCode('orders', 'ORD'), date, cust.id, design.id, b.size || 'M', qty, design.price, unitCost, num(b.discount), channel,
+    aff ? aff.id : null, pct, status, b.payment || 'pending', b.tracking_no || null, b.notes || null, status === 'delivered' ? date : null);
+  q.run('INSERT INTO order_events (order_id,status) VALUES (?,?)', r.lastInsertRowid, status);
+  ok(res, loadOrders('WHERE o.id=?', r.lastInsertRowid)[0]);
+}));
+app.put('/api/orders/:id', wrap((req, res) => {
+  const o = q.get('SELECT * FROM orders WHERE id=?', req.params.id);
+  if (!o) return bad(res, 'Not found', 404);
+  const b = req.body || {};
+  const status = ORDER_STATUSES.includes(b.status) ? b.status : o.status;
+  q.run('UPDATE orders SET status=?, payment=?, tracking_no=?, notes=?, size=?, discount=?, delivered_on=? WHERE id=?',
+    status, b.payment ?? o.payment, b.tracking_no ?? o.tracking_no, b.notes ?? o.notes, b.size ?? o.size, num(b.discount, o.discount),
+    status === 'delivered' ? (o.delivered_on || today()) : (status === 'returned' ? o.delivered_on : null), o.id);
+  if (status !== o.status) q.run('INSERT INTO order_events (order_id,status) VALUES (?,?)', o.id, status);
+  ok(res, loadOrders('WHERE o.id=?', o.id)[0]);
+}));
+app.delete('/api/orders/:id', adminOnly, wrap((req, res) => {
+  q.run('DELETE FROM orders WHERE id=?', req.params.id);
+  ok(res, { ok: true });
+}));
+app.get('/api/orders.csv', wrap((req, res) => {
+  const rows = loadOrders();
+  const head = ['Order ID', 'Date', 'Customer', 'Phone', 'City', 'Design', 'Size', 'Qty', 'Price', 'Discount', 'Revenue', 'Channel', 'Affiliate', 'Commission per piece', 'Commission', 'Net revenue', 'Status', 'Payment', 'Tracking'];
+  const line = (o) => [o.code, o.order_date, o.customer, o.phone, o.city, o.design, o.size, o.qty, o.price, o.discount, o.revenue, o.channel, o.affiliate, o.commission_flat, o.commission.toFixed(2), o.net_revenue.toFixed(2), o.status, o.payment, o.tracking_no]
+    .map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',');
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="qalaika-orders.csv"');
+  res.send('Ã¯Â»Â¿' + [head.map((h) => `"${h}"`).join(','), ...rows.map(line)].join('\n'));
+}));
+
+/* ---------- production / batches ---------- */
+const BATCH_F = ['design_id', 'fabric_metres', 'fabric_cost', 'tailor', 'embroidery_by', 'pieces_ordered', 'pieces_received', 'status', 'start_date', 'ready_date'];
+const batchVals = (b) => BATCH_F.map((f) => (['design_id', 'fabric_metres', 'fabric_cost', 'pieces_ordered', 'pieces_received'].includes(f) ? num(b[f]) : (b[f] || null)));
+app.get('/api/batches', wrap((req, res) => ok(res, q.all('SELECT b.*, d.name design, d.code design_code FROM batches b JOIN designs d ON d.id=b.design_id ORDER BY b.id DESC'))));
+app.post('/api/batches', wrap((req, res) => {
+  if (!q.get('SELECT id FROM designs WHERE id=?', req.body.design_id)) return bad(res, 'Choose a design');
+  const r = q.run(`INSERT INTO batches (code,${BATCH_F.join(',')}) VALUES (?,${BATCH_F.map(() => '?').join(',')})`, nextCode('batches', 'BAT', 3), ...batchVals({ status: 'fabric_bought', ...req.body }));
+  ok(res, { id: r.lastInsertRowid });
+}));
+app.put('/api/batches/:id', wrap((req, res) => {
+  q.run(`UPDATE batches SET ${BATCH_F.map((f) => f + '=?').join(',')} WHERE id=?`, ...batchVals(req.body), req.params.id);
+  ok(res, { ok: true });
+}));
+app.delete('/api/batches/:id', wrap((req, res) => { q.run('DELETE FROM batches WHERE id=?', req.params.id); ok(res, { ok: true }); }));
+
+/* ---------- payouts ---------- */
+app.get('/api/payouts', wrap((req, res) => ok(res, q.all('SELECT p.*, a.name affiliate, a.code affiliate_code, a.upi_id FROM payouts p JOIN affiliates a ON a.id=p.affiliate_id ORDER BY p.period DESC, p.id DESC'))));
+app.post('/api/payouts/generate', adminOnly, wrap((req, res) => {
+  const period = req.body.period || today().slice(0, 7);
+  let created = 0;
+  for (const a of q.all('SELECT id FROM affiliates')) {
+    if (q.get('SELECT 1 FROM payouts WHERE affiliate_id=? AND period=?', a.id, period)) continue;
+    const amt = q.get(`SELECT COALESCE(SUM(qty*commission_flat),0) v FROM orders WHERE affiliate_id=? AND status='delivered' AND substr(order_date,1,7)=?`, a.id, period).v;
+    if (amt > 0) {
+      q.run('INSERT INTO payouts (code,affiliate_id,period,amount,status) VALUES (?,?,?,?,?)', nextCode('payouts', 'PAY', 3), a.id, period, Math.round(amt * 100) / 100, 'due');
+      created++;
+    }
+  }
+  ok(res, { created, period });
+}));
+app.put('/api/payouts/:id/pay', adminOnly, wrap((req, res) => {
+  q.run(`UPDATE payouts SET status='paid', paid_on=?, method=?, reference=? WHERE id=?`, today(), req.body.method || 'UPI', req.body.reference || null, req.params.id);
+  ok(res, { ok: true });
+}));
+
+/* ---------- targets & settings & users ---------- */
+app.get('/api/targets', wrap((req, res) => {
+  const t = q.all('SELECT * FROM targets ORDER BY month');
+  const act = q.all(`SELECT substr(order_date,1,7) month, SUM(qty) units, SUM(qty*price-discount) revenue FROM orders WHERE status IN ('confirmed','in_production','shipped','delivered') GROUP BY 1`);
+  const m = Object.fromEntries(act.map((a) => [a.month, a]));
+  ok(res, t.map((r) => ({ ...r, actual_units: m[r.month]?.units || 0, actual_revenue: m[r.month]?.revenue || 0 })));
+}));
+app.put('/api/targets/:month', wrap((req, res) => {
+  q.run('INSERT INTO targets (month,target_units,target_revenue) VALUES (?,?,?) ON CONFLICT(month) DO UPDATE SET target_units=excluded.target_units, target_revenue=excluded.target_revenue',
+    req.params.month, num(req.body.target_units), num(req.body.target_revenue));
+  ok(res, { ok: true });
+}));
+app.get('/api/settings', wrap((req, res) => ok(res, getSettings())));
+app.put('/api/settings', adminOnly, wrap((req, res) => {
+  for (const k of ['tiers', 'return_window_days', 'brand']) if (req.body[k] !== undefined)
+    q.run('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', k, JSON.stringify(req.body[k]));
+  ok(res, getSettings());
+}));
+app.get('/api/users', adminOnly, wrap((req, res) => ok(res, q.all('SELECT id,name,email,role FROM users'))));
+app.post('/api/users', adminOnly, wrap((req, res) => {
+  const { name, email, password, role } = req.body || {};
+  if (!name || !email || !password || password.length < 6) return bad(res, 'Name, email and a password of 6+ characters are required');
+  try { q.run('INSERT INTO users (name,email,password,role) VALUES (?,?,?,?)', name, email.toLowerCase().trim(), hash(password), role === 'admin' ? 'admin' : 'team'); ok(res, { ok: true }); }
+  catch (e) { bad(res, 'Email already exists'); }
+}));
+app.delete('/api/users/:id', adminOnly, wrap((req, res) => {
+  if (+req.params.id === req.user.id) return bad(res, 'You cannot delete yourself');
+  q.run('DELETE FROM users WHERE id=?', req.params.id); ok(res, { ok: true });
+}));
+app.post('/api/password', wrap((req, res) => {
+  const u = q.get('SELECT * FROM users WHERE id=?', req.user.id);
+  if (!verify(String(req.body.current || ''), u.password)) return bad(res, 'Current password is wrong');
+  if (String(req.body.next || '').length < 6) return bad(res, 'New password must be 6+ characters');
+  q.run('UPDATE users SET password=? WHERE id=?', hash(req.body.next), u.id);
+  ok(res, { ok: true });
+}));
+
