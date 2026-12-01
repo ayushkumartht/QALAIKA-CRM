@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Qalaika CRM</title>
+<meta name="theme-color" content="#8a1c20">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,600;0,700;1,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+
+<section id="login" class="hidden">
+  <div class="login-art linen"><img src="/img/logo.jpg" alt="Qalaika. every thread narrates a story"></div>
+  <div class="login-pane">
+    <form class="login-card" id="loginForm">
+      <div class="mark">Q.</div>
+      <h2>Welcome back</h2>
+      <div class="tagline">every thread narrates a story</div>
+      <input id="lemail" type="email" placeholder="Email" autocomplete="username" required>
+      <input id="lpass" type="password" placeholder="Password" autocomplete="current-password" required>
+      <button class="btn brand" type="submit">Sign in</button>
+      <div class="hint">Team access only.</div>
+    </form>
+  </div>
+</section>
+
+<div id="app" class="hidden">
+  <aside id="side" class="linen">
+    <div class="brand"><div class="q">Q<i></i></div><div class="t">every thread narrates a story</div></div>
+    <nav class="nav" id="nav"></nav>
+    <div class="side-foot"><div id="who" style="margin-bottom:4px"></div><a id="logout">Sign out</a></div>
+  </aside>
+  <main>
+    <div class="head">
+      <div>
+        <div class="crumb">Qalaika CRM</div>
+        <div style="display:flex;gap:10px;align-items:center">
+          <button class="btn ghost sm menu-btn" id="menuBtn">Menu</button>
+          <h1 id="title"></h1>
+        </div>
+      </div>
+      <div id="actions"></div>
+    </div>
+    <div id="view"></div>
+  </main>
+</div>
+
+<div id="toast"></div>
+<script src="/vendor/chart.umd.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
