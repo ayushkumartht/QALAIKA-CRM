@@ -123,3 +123,110 @@ const ORDER_SELECT = `
 const loadOrders = (where = '', ...p) =>
   q.all(`${ORDER_SELECT} ${where} ORDER BY o.order_date DESC, o.id DESC`, ...p).map((r) => ({ ...r, counted: COUNTED.includes(r.status) ? 1 : 0 }));
 
+/* ---------- designs ---------- */
+function designRow(d) {
+  const cost = d.cost_fabric + d.cost_embroidery + d.cost_tailoring + d.cost_packaging + d.cost_shipping + d.cost_buffer;
+  const s = q.get(`SELECT COALESCE(SUM(qty),0) units, COALESCE(SUM(qty*price-discount),0) revenue FROM orders WHERE design_id=? AND status IN ('confirmed','in_production','shipped','delivered')`, d.id);
+  const images = q.all('SELECT id, file, label, position FROM design_images WHERE design_id=? ORDER BY position, id', d.id)
+    .map((i) => ({ ...i, url: '/uploads/' + i.file }));
+  return {
+    ...d, unit_cost: cost, margin: d.price - cost, units_sold: s.units, revenue: s.revenue,
+    stock_left: Math.max(0, d.batch_size - s.units), images, cover: images[0] ? images[0].url : null,
+  };
+}
+const DESIGN_FIELDS = ['name', 'category', 'artform', 'origin', 'story', 'fabric', 'colours', 'sizes', 'price',
+  'cost_fabric', 'cost_embroidery', 'cost_tailoring', 'cost_packaging', 'cost_shipping', 'cost_buffer',
+  'batch_size', 'on_instagram', 'instagram_url', 'status', 'launch_date', 'notes'];
+const NUMERIC_D = new Set(['price', 'cost_fabric', 'cost_embroidery', 'cost_tailoring', 'cost_packaging', 'cost_shipping', 'cost_buffer', 'batch_size', 'on_instagram']);
+const designVals = (b) => DESIGN_FIELDS.map((f) => (NUMERIC_D.has(f) ? num(f === 'on_instagram' ? (b[f] ? 1 : 0) : b[f]) : (b[f] ?? null)));
+
+app.get('/api/designs', wrap((req, res) => ok(res, q.all('SELECT * FROM designs ORDER BY id DESC').map(designRow))));
+app.get('/api/designs/:id', wrap((req, res) => {
+  const d = q.get('SELECT * FROM designs WHERE id=?', req.params.id);
+  d ? ok(res, designRow(d)) : bad(res, 'Not found', 404);
+}));
+app.post('/api/designs', wrap((req, res) => {
+  const b = req.body || {};
+  if (!b.name) return bad(res, 'Name is required');
+  const code = nextCode('designs', 'DSN', 3);
+  const r = q.run(`INSERT INTO designs (code,${DESIGN_FIELDS.join(',')}) VALUES (?,${DESIGN_FIELDS.map(() => '?').join(',')})`, code, ...designVals(b));
+  ok(res, designRow(q.get('SELECT * FROM designs WHERE id=?', r.lastInsertRowid)));
+}));
+app.put('/api/designs/:id', wrap((req, res) => {
+  const b = req.body || {};
+  if (!q.get('SELECT id FROM designs WHERE id=?', req.params.id)) return bad(res, 'Not found', 404);
+  q.run(`UPDATE designs SET ${DESIGN_FIELDS.map((f) => f + '=?').join(',')} WHERE id=?`, ...designVals(b), req.params.id);
+  ok(res, designRow(q.get('SELECT * FROM designs WHERE id=?', req.params.id)));
+}));
+app.delete('/api/designs/:id', wrap(async (req, res) => {
+  if (q.get('SELECT 1 FROM orders WHERE design_id=? LIMIT 1', req.params.id)) return bad(res, 'This design has orders. Set its status to Archived instead.');
+  for (const i of q.all('SELECT file FROM design_images WHERE design_id=?', req.params.id)) await store.delImage(i.file);
+  q.run('DELETE FROM batches WHERE design_id=?', req.params.id);
+  q.run('DELETE FROM designs WHERE id=?', req.params.id);
+  ok(res, { ok: true });
+}));
+app.post('/api/designs/:id/images', upload.array('images', 12), wrap(async (req, res) => {
+  const id = +req.params.id;
+  if (!q.get('SELECT id FROM designs WHERE id=?', id)) return bad(res, 'Design not found', 404);
+  let pos = q.get('SELECT COALESCE(MAX(position),-1)+1 p FROM design_images WHERE design_id=?', id).p;
+  for (const name of await saveImages(req.files)) q.run('INSERT INTO design_images (design_id,file,label,position) VALUES (?,?,?,?)', id, name, '', pos++);
+  ok(res, designRow(q.get('SELECT * FROM designs WHERE id=?', id)));
+}));
+app.put('/api/images/:id', wrap((req, res) => {
+  const img = q.get('SELECT * FROM design_images WHERE id=?', req.params.id);
+  if (!img) return bad(res, 'Not found', 404);
+  if (req.body.label !== undefined) q.run('UPDATE design_images SET label=? WHERE id=?', String(req.body.label), img.id);
+  if (req.body.cover) {
+    q.run('UPDATE design_images SET position = position + 1 WHERE design_id=?', img.design_id);
+    q.run('UPDATE design_images SET position = 0 WHERE id=?', img.id);
+  }
+  ok(res, designRow(q.get('SELECT * FROM designs WHERE id=?', img.design_id)));
+}));
+app.delete('/api/images/:id', wrap(async (req, res) => {
+  const img = q.get('SELECT * FROM design_images WHERE id=?', req.params.id);
+  if (!img) return bad(res, 'Not found', 404);
+  await store.delImage(img.file);
+  q.run('DELETE FROM design_images WHERE id=?', img.id);
+  ok(res, designRow(q.get('SELECT * FROM designs WHERE id=?', img.design_id)));
+}));
+
+/* ---------- affiliates ---------- */
+function affiliateRows() {
+  const settings = getSettings();
+  const month = today().slice(0, 7);
+  return q.all('SELECT * FROM affiliates ORDER BY id').map((a) => {
+    const c = q.get(`SELECT COUNT(*) orders, COALESCE(SUM(qty),0) units, COALESCE(SUM(qty*price-discount),0) revenue FROM orders WHERE affiliate_id=? AND status IN ('confirmed','in_production','shipped','delivered')`, a.id);
+    const earned = q.get(`SELECT COALESCE(SUM(qty*commission_flat),0) v FROM orders WHERE affiliate_id=? AND status='delivered'`, a.id).v;
+    const paid = q.get(`SELECT COALESCE(SUM(amount),0) v FROM payouts WHERE affiliate_id=? AND status='paid'`, a.id).v;
+    const mo = q.get(`SELECT COUNT(*) n FROM orders WHERE affiliate_id=? AND substr(order_date,1,7)=? AND status IN ('confirmed','in_production','shipped','delivered')`, a.id, month).n;
+    return { ...a, ...c, earned, paid, due: Math.max(0, earned - paid), month_orders: mo };
+  });
+}
+app.get('/api/affiliates', wrap((req, res) => ok(res, affiliateRows())));
+const AFF_F = ['name', 'instagram', 'followers', 'city', 'area', 'type', 'referral_code', 'commission_flat', 'phone', 'upi_id', 'status', 'joined_on'];
+const affVals = (b) => AFF_F.map((f) => (['followers', 'commission_flat'].includes(f) ? num(b[f], f === 'commission_flat' ? 200 : 0) : (b[f] || null)));
+app.post('/api/affiliates', wrap((req, res) => {
+  const b = req.body || {};
+  if (!b.name) return bad(res, 'Name is required');
+  b.referral_code = (b.referral_code || b.name.split(' ')[0].toUpperCase() + '10').toUpperCase();
+  b.joined_on = b.joined_on || today();
+  b.city = b.city || 'Mumbai'; b.status = b.status || 'active';
+  try {
+    const r = q.run(`INSERT INTO affiliates (code,${AFF_F.join(',')}) VALUES (?,${AFF_F.map(() => '?').join(',')})`, nextCode('affiliates', 'AFF', 3), ...affVals(b));
+    ok(res, affiliateRows().find((x) => x.id === r.lastInsertRowid));
+  } catch (e) { bad(res, 'Referral code already used'); }
+}));
+app.put('/api/affiliates/:id', wrap((req, res) => {
+  const b = req.body || {};
+  try {
+    q.run(`UPDATE affiliates SET ${AFF_F.map((f) => f + '=?').join(',')} WHERE id=?`, ...affVals({ ...b, referral_code: (b.referral_code || '').toUpperCase() }), req.params.id);
+    ok(res, affiliateRows().find((x) => x.id === +req.params.id));
+  } catch (e) { bad(res, 'Referral code already used'); }
+}));
+app.delete('/api/affiliates/:id', wrap((req, res) => {
+  if (q.get('SELECT 1 FROM orders WHERE affiliate_id=? LIMIT 1', req.params.id)) return bad(res, 'Affiliate has orders. Set status to Inactive instead.');
+  q.run('DELETE FROM payouts WHERE affiliate_id=?', req.params.id);
+  q.run('DELETE FROM affiliates WHERE id=?', req.params.id);
+  ok(res, { ok: true });
+}));
+
