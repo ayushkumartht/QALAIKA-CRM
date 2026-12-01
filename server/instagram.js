@@ -1,9 +1,9 @@
 // Instagram Studio: connect an Instagram professional account (Instagram Business Login),
 // track growth, read and answer DMs, and run auto-replies for DMs and comments.
-// Official API: graph.instagram.com, v27.0. Needs these Netlify environment variables:
+// Official API: graph.instagram.com, v27.0. Needs these Vercel environment variables:
 //   IG_APP_ID, IG_APP_SECRET  (Meta app > Instagram > API setup with Instagram login)
 //   IG_VERIFY_TOKEN           (any secret text, also typed into the webhook setup in Meta)
-//   PUBLIC_URL (optional)     (e.g. https://qalaika-crm.netlify.app, used for the login redirect)
+//   PUBLIC_URL (optional)     (e.g. https://your-project.vercel.app, used for the login redirect)
 const crypto = require('crypto');
 
 const V = 'v27.0';
@@ -21,7 +21,8 @@ module.exports = function instagram({ q, ok, bad, wrap, userError, text, adminOn
   /* ---------- small key-value store + encrypted token ---------- */
   const kvGet = (k, d = null) => { const r = q.get('SELECT value FROM ig_kv WHERE key=?', k); try { return r ? JSON.parse(r.value) : d; } catch (e) { return d; } };
   const kvSet = (k, v) => q.run('INSERT INTO ig_kv (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', k, JSON.stringify(v));
-  // The token is encrypted with a key made from IG_APP_SECRET, which lives only in Netlify settings, never in the database.
+  const ai = require('./ai')({ q, kvGet, kvSet, userError });
+  // The token is encrypted with a key made from IG_APP_SECRET, which lives only in Vercel settings, never in the database.
   const tokenKey = () => crypto.createHash('sha256').update('qalaika-ig-token|' + env().secret).digest();
   const enc = (t) => { const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', tokenKey(), iv); const out = Buffer.concat([c.update(t, 'utf8'), c.final()]); return [iv, c.getAuthTag(), out].map((b) => b.toString('base64')).join('.'); };
   const dec = (s) => { const [iv, tag, out] = String(s).split('.').map((b) => Buffer.from(b, 'base64')); const d = crypto.createDecipheriv('aes-256-gcm', tokenKey(), iv); d.setAuthTag(tag); return Buffer.concat([d.update(out), d.final()]).toString('utf8'); };
@@ -141,6 +142,20 @@ module.exports = function instagram({ q, ok, bad, wrap, userError, text, adminOn
     }
   }
 
+  const flag = (id, reason) => q.run('UPDATE ig_contacts SET needs_human=1, handoff_reason=? WHERE id=?', text(reason, 200), String(id));
+  // AI reply: only from your catalogue and notes. Anything unsure, upset or about orders/refunds goes to a person ("Needs you").
+  async function aiAnswer(contact, txt) {
+    const A = ai.settings();
+    if (ai.todayCount() >= A.daily_cap) return flag(contact, 'AI daily limit reached');
+    if (ai.contactCount(contact) >= 6) return flag(contact, 'Many AI replies to this person today. Please take over.');
+    let out;
+    try { out = await ai.dmReply(contact, txt); }
+    catch (e) { logMsg({ contact, direction: 'out', kind: 'ai', text: '', status: 'failed', error: e.message }); return flag(contact, 'AI problem: ' + e.message); }
+    if (out.handoff || !bytesOk(out.reply)) return flag(contact, out.reason || 'Needs a person');
+    q.run('UPDATE ig_contacts SET needs_human=0, handoff_reason=NULL WHERE id=?', contact);
+    await send({ id: contact }, out.reply, { contact, kind: 'ai' }).catch(() => {});
+  }
+
   async function onMessage(a, m) {
     if (!m.message || m.message.is_deleted) return;
     const echo = !!m.message.is_echo, contact = String(echo ? m.recipient.id : m.sender.id);
@@ -150,10 +165,12 @@ module.exports = function instagram({ q, ok, bad, wrap, userError, text, adminOn
     const r = logMsg({ mid: m.message.mid, contact, direction: echo ? 'out' : 'in', kind: 'dm', text: m.message.text || (m.message.attachments ? '[attachment]' : ''), at, status: echo ? 'phone' : 'ok' });
     if (!r.changes) return; // Instagram sent the same event twice
     touchContact(contact, echo ? {} : { last_in_at: at });
-    if (echo) return; // a message we sent (from this app or the Instagram app): just keep it in the thread
+    if (echo) { q.run('UPDATE ig_contacts SET needs_human=0 WHERE id=?', contact); return; } // we (or a person in the Instagram app) already replied
     if (!kvGet('auto_on', true) || !m.message.text) return;
-    const rule = pickRule('dm', m.message.text, { firstTime: !known });
-    if (!rule) return;
+    const useAI = ai.settings().enabled && ai.configured();
+    let rule = pickRule('dm', m.message.text, { firstTime: !known && !useAI }); // with AI on, the AI greets, so the welcome rule is skipped
+    if (rule && rule.trigger === 'dm_any' && useAI) rule = null; // AI replaces the generic fallback
+    if (!rule) { if (useAI) await aiAnswer(contact, m.message.text); return; }
     // the same rule answers the same person at most once every 6 hours (no reply loops, no spam)
     if (q.get("SELECT 1 FROM ig_messages WHERE contact_id=? AND rule_id=? AND direction='out' AND at > ? LIMIT 1", contact, rule.id, new Date(Date.now() - 6 * 36e5).toISOString())) return;
     await send({ id: contact }, fill(rule.reply_text, {}), { contact, kind: 'auto', rule_id: rule.id }).catch(() => {});
@@ -179,6 +196,13 @@ module.exports = function instagram({ q, ok, bad, wrap, userError, text, adminOn
   /* ================= routes ================= */
   // Public (no login): Instagram webhook. Register BEFORE the login check.
   function publicRoutes(app) {
+    // Vercel Cron calls this once a day with "Authorization: Bearer <CRON_SECRET>"
+    app.get('/api/cron/daily', wrap(async (req, res) => {
+      const secret = process.env.CRON_SECRET || '', got = String(req.headers.authorization || ''), want = 'Bearer ' + secret;
+      if (!secret || got.length !== want.length || !crypto.timingSafeEqual(Buffer.from(got), Buffer.from(want))) return res.status(401).end();
+      await daily();
+      res.json({ ok: true });
+    }));
     app.get('/api/ig/webhook', (req, res) => {
       const e = env();
       if (configured() && req.query['hub.mode'] === 'subscribe' && req.query['hub.verify_token'] === e.verify) return res.status(200).send(String(req.query['hub.challenge'] || ''));
@@ -213,7 +237,7 @@ module.exports = function instagram({ q, ok, bad, wrap, userError, text, adminOn
       });
     }));
     app.get('/api/ig/connect', wrap((req, res) => {
-      if (!configured()) return bad(res, 'Add IG_APP_ID, IG_APP_SECRET and IG_VERIFY_TOKEN in Netlify first');
+      if (!configured()) return bad(res, 'Add IG_APP_ID, IG_APP_SECRET and IG_VERIFY_TOKEN in Vercel first');
       const state = crypto.randomBytes(16).toString('hex');
       res.setHeader('Set-Cookie', `igst=${state}; HttpOnly; Path=/api/ig; SameSite=Lax; Max-Age=600${req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`);
       const u = new URL('https://www.instagram.com/oauth/authorize');
@@ -262,7 +286,7 @@ module.exports = function instagram({ q, ok, bad, wrap, userError, text, adminOn
       const c = (where) => q.get(`SELECT COUNT(*) n FROM ig_messages WHERE at > ? AND ${where}`, since).n;
       ok(res, {
         cache, snapshots: q.all('SELECT * FROM ig_snapshots ORDER BY date'),
-        auto: { dms_in: c("direction='in' AND kind='dm'"), comments_in: c("direction='in' AND kind='comment'"), auto_sent: c("direction='out' AND kind IN ('auto','private_reply') AND status='ok'"), failed: c("direction='out' AND status='failed'"), people: q.get("SELECT COUNT(DISTINCT contact_id) n FROM ig_messages WHERE at > ? AND direction='in'", since).n },
+        auto: { dms_in: c("direction='in' AND kind='dm'"), comments_in: c("direction='in' AND kind='comment'"), auto_sent: c("direction='out' AND kind IN ('auto','private_reply','ai') AND status='ok'"), ai_sent: c("direction='out' AND kind='ai' AND status='ok'"), needs_you: q.get('SELECT COUNT(*) n FROM ig_contacts WHERE needs_human=1').n, failed: c("direction='out' AND status='failed'"), people: q.get("SELECT COUNT(DISTINCT contact_id) n FROM ig_messages WHERE at > ? AND direction='in'", since).n },
       });
     }));
     // automations
@@ -290,12 +314,45 @@ module.exports = function instagram({ q, ok, bad, wrap, userError, text, adminOn
       const b = req.body || {}, r = pickRule(b.kind === 'comment' ? 'comment' : 'dm', b.text, { firstTime: !!b.first });
       ok(res, { rule: r ? { id: r.id, name: r.name, reply: r.trigger === 'comment_keyword' ? fill(r.dm_text, { username: 'username' }) : r.reply_text } : null });
     }));
+    /* ---------- AI (Groq) ---------- */
+    const reportData = () => {
+      const c = kvGet('cache');
+      if (!c) throw userError('Connect Instagram and press Sync first');
+      const since = new Date(Date.now() - 30 * DAY).toISOString(), n = (w) => q.get(`SELECT COUNT(*) n FROM ig_messages WHERE at > ? AND ${w}`, since).n;
+      return {
+        profile: c.profile, last_28_days: c.totals, follows_28_days: c.follows, daily_reach: c.reachDaily, follower_history: q.all('SELECT date, followers FROM ig_snapshots ORDER BY date DESC LIMIT 30').reverse(),
+        posts: (c.media || []).map((m) => ({ type: m.type, posted: String(m.timestamp).slice(0, 10), caption: (m.caption || '').slice(0, 140), reach: m.reach, views: m.views, likes: m.likes, comments: m.comments, shares: m.shares, saved: m.saved })),
+        dm_automation_30_days: { dms_received: n("direction='in' AND kind='dm'"), comments_received: n("direction='in' AND kind='comment'"), auto_replies: n("direction='out' AND kind IN ('auto','private_reply','ai') AND status='ok'"), need_a_person: q.get('SELECT COUNT(*) n FROM ig_contacts WHERE needs_human=1').n },
+      };
+    };
+    async function makeReport() {
+      const out = await ai.report(reportData());
+      const rep = { at: new Date().toISOString(), model: ai.settings().model, ...out };
+      kvSet('ai_report', rep); return rep;
+    }
+    adminRoutes.weeklyReport = async () => { if (ai.configured() && new Date().getUTCDay() === 1 && kvGet('cache')) await makeReport(); }; // used by the daily job: a fresh report every Monday
+    app.get('/api/ig/ai', wrap((req, res) => ok(res, { key_set: ai.configured(), settings: ai.settings(), report: kvGet('ai_report'), used_today: ai.todayCount() })));
+    app.put('/api/ig/ai', wrap((req, res) => {
+      const b = req.body || {}, cur = ai.settings(), model = String(b.model || cur.model);
+      if (!/^[\w.\-\/]{3,80}$/.test(model)) throw userError('Model name looks wrong');
+      ai.save({ enabled: !!b.enabled, model, brand: text(b.brand, 3000) || '', daily_cap: Math.min(2000, Math.max(1, Math.round(Number(b.daily_cap) || 300))) });
+      ok(res, ai.settings());
+    }));
+    app.get('/api/ig/ai/models', wrap(async (req, res) => ok(res, { models: await ai.models() })));
+    app.post('/api/ig/ai/test', wrap(async (req, res) => {
+      const t = String((req.body || {}).text || '').trim().slice(0, 500);
+      if (!t) throw userError('Type a customer message to test');
+      ok(res, await ai.dmReply('__test__', t));
+    }));
+    app.post('/api/ig/ai/report', wrap(async (req, res) => ok(res, await makeReport())));
+    app.post('/api/ig/inbox/:cid/resolve', wrap((req, res) => { q.run('UPDATE ig_contacts SET needs_human=0 WHERE id=?', req.params.cid); ok(res, { ok: true }); }));
+
     // inbox
     app.get('/api/ig/inbox', wrap((req, res) => ok(res, q.all(`
-      SELECT c.id, c.username, c.last_in_at, m.text AS last_text, m.at AS last_at, m.direction AS last_dir, m.kind AS last_kind,
+      SELECT c.id, c.username, c.last_in_at, c.needs_human, c.handoff_reason, m.text AS last_text, m.at AS last_at, m.direction AS last_dir, m.kind AS last_kind,
         (SELECT COUNT(*) FROM ig_messages x WHERE x.contact_id=c.id AND x.direction='in') AS received
       FROM ig_contacts c JOIN ig_messages m ON m.id = (SELECT id FROM ig_messages WHERE contact_id=c.id ORDER BY at DESC, id DESC LIMIT 1)
-      ORDER BY m.at DESC LIMIT 200`))));
+      ORDER BY c.needs_human DESC, m.at DESC LIMIT 200`))));
     app.get('/api/ig/inbox/:cid', wrap((req, res) => ok(res, {
       contact: q.get('SELECT * FROM ig_contacts WHERE id=?', req.params.cid),
       messages: q.all('SELECT m.*, r.name AS rule_name FROM ig_messages m LEFT JOIN ig_rules r ON r.id=m.rule_id WHERE m.contact_id=? ORDER BY m.at, m.id LIMIT 500', req.params.cid),
@@ -307,12 +364,17 @@ module.exports = function instagram({ q, ok, bad, wrap, userError, text, adminOn
       if (!bytesOk(msg)) return bad(res, 'Message is too long (max 1000 bytes)');
       if (!c.last_in_at || Date.now() - Date.parse(c.last_in_at) > DAY) return bad(res, 'Instagram only allows replies within 24 hours of their last message. Reply from the Instagram app instead.');
       const r = await send({ id: c.id }, msg, { contact: c.id, kind: 'manual' });
+      q.run('UPDATE ig_contacts SET needs_human=0 WHERE id=?', c.id);
       ok(res, { ok: true, message_id: r.message_id });
     }));
   }
 
-  // daily job (Netlify scheduled function): keep the token alive and record today's followers
-  async function daily() { if (account() && configured()) await sync(); }
+  // daily job (Vercel Cron, see vercel.json): keep the token alive and record today's followers
+  async function daily() {
+    if (!(account() && configured())) return;
+    await sync();
+    if (adminRoutes.weeklyReport) await adminRoutes.weeklyReport().catch((e) => console.error('weekly ai report', e.message));
+  }
 
   return { publicRoutes, adminRoutes, daily };
 };
