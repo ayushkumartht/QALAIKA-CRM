@@ -8,7 +8,7 @@ const who = (c) => (c.username ? '@' + c.username : 'Instagram user …' + Strin
 const bytes = (s) => new TextEncoder().encode(s || '').length;
 
 let ST = null, tab = 'growth', timer = null;
-const TABS = [['growth', 'Growth'], ['posts', 'Posts'], ['inbox', 'Inbox'], ['auto', 'Automations'], ['ai', 'AI'], ['setup', 'Setup']];
+const TABS = [['growth', 'Growth'], ['brain', 'Brain'], ['posts', 'Posts'], ['inbox', 'Inbox'], ['auto', 'Automations'], ['ai', 'AI'], ['setup', 'Setup']];
 const TRIG = { dm_keyword: 'DM contains a keyword', dm_welcome: 'First DM from a new person', dm_any: 'Any other DM (fallback)', comment_keyword: 'Comment on a post → send DM' };
 
 async function loadStatus() {
@@ -23,7 +23,7 @@ function render() {
   $('#tabs').querySelectorAll('a').forEach((a) => (a.onclick = () => { tab = a.dataset.k; location.hash = tab; render(); }));
   $('#title').textContent = TABS.find((t) => t[0] === tab)[1];
   setActions('');
-  const pages = { growth: pGrowth, posts: pPosts, inbox: pInbox, auto: pAuto, ai: pAI, setup: pSetup };
+  const pages = { growth: pGrowth, brain: pBrain, posts: pPosts, inbox: pInbox, auto: pAuto, ai: pAI, setup: pSetup };
   view().innerHTML = '<div class="empty">Loading…</div>';
   pages[tab]().catch((e) => { view().innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
 }

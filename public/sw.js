@@ -1,7 +1,7 @@
 // Qalaika service worker: lets the CRM install like an app and open fast.
 // The API is never cached. Pages and assets are network-first, so updates show up right away.
-const V = 'qalaika-v2';
-const SHELL = ['/', '/app.css', '/core.js', '/app.js', '/instagram.html', '/ig.js', '/vendor/chart.umd.js', '/favicon.svg', '/icons/icon-192.png'];
+const V = 'qalaika-v3';
+const SHELL = ['/', '/app.css', '/core.js', '/app.js', '/instagram.html', '/ig.js', '/brain.js', '/vendor/chart.umd.js', '/favicon.svg', '/icons/icon-192.png'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(V).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
