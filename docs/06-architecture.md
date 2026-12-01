@@ -34,6 +34,7 @@ qalaika-crm/
 │  ├─ core.js         Shared helpers (api(), charts, forms, drawers, formatting)
 │  ├─ app.js          CRM pages and navigation
 │  ├─ ig.js           Instagram Studio pages
+│  ├─ brain.js        Brain tab: live neural map (SVG, pulses, live feed)
 │  ├─ app.css         All styling (CRM + Studio)
 │  ├─ sw.js, manifest.webmanifest, icons/   Install-as-app files
 │  └─ img/            Block-print and mandala background art
@@ -69,6 +70,7 @@ qalaika-crm/
 | `ig_rules` | Automation rules |
 | `ig_contacts`, `ig_messages` | People and every DM/comment (in and out) |
 | `ig_comment_replies` | Comments already answered (one private reply per comment) |
+| `ig_trace` | One row per decision (what was seen, which route it took, why, what was sent). Feeds the Brain map. Pruned to ~800 rows. |
 
 Codes are made automatically: `DSN-001`, `AFF-001`, `CUS-001`, `ORD-0001`, `BAT-001`, `PAY-001`, `TSK-001`.
 
@@ -108,6 +110,7 @@ All routes are under `/api`, return JSON, need a login cookie (except login and 
 `GET|POST /ig/webhook` (public, signature checked)
 `GET /ig/status` · `GET /ig/connect` · `GET /ig/callback` · `POST /ig/disconnect` · `POST /ig/subscribe` · `POST /ig/sync` · `GET /ig/overview`
 `GET|POST /ig/rules` · `PUT|DELETE /ig/rules/:id` · `POST /ig/auto` · `POST /ig/test`
+`GET /ig/brain?since=` · `POST /ig/brain/try` (dry run) · `GET|PUT /ig/ai` · `GET /ig/ai/models` · `POST /ig/ai/test` · `POST /ig/ai/report` · `POST /ig/inbox/:cid/resolve`
 `GET /ig/inbox` · `GET /ig/inbox/:cid` · `POST /ig/inbox/:cid/reply`
 
 ## Frontend notes

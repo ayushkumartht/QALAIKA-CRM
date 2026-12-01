@@ -9,6 +9,7 @@ It uses Meta's official **Instagram API with Instagram Login** (version v27.0). 
 | Tab | What it shows |
 |---|---|
 | **Growth** | Followers, reach, views, accounts engaged, interactions, engagement rate, link taps, new follows and unfollows (last 28 days). Graphs: followers over time (saved daily by the CRM), daily reach, what people do, top posts by reach. Also DM automation numbers for 30 days. |
+| **Brain** | A live map of what the system sees, thinks and does (see below). |
 | **Posts** | Latest 12 posts and reels with reach, views, likes, comments, shares, saves and engagement %. Sort by newest, reach, interactions or views. |
 | **Inbox** | All DMs and comments in one list. Reply from here. Shows how long you can still reply. |
 | **Automations** | Auto-reply rules, on/off switch, templates and a test box. |
@@ -69,6 +70,22 @@ In a comment-DM, `{username}` is replaced by the commenter's name.
 
 Templates included: price enquiry, shipping, welcome, and comment LINK → DM.
 
+## Brain (live neural map)
+
+The **Brain** tab is a live picture of the whole automation, in three columns:
+
+| Column | Shows |
+|---|---|
+| **SEES** | DMs, comments and insights coming in from Instagram |
+| **THINKS** | Your **Rules**, the **AI brain** (Groq), the **Safety check**, and the **AI analyst** |
+| **DOES** | What came out: Rule reply, Comment → DM, AI reply, **Needs you**, Held back, Report + stats |
+
+- Every circle shows how many events passed through it in the **last 24 hours**. Thicker lines are busier paths. Click a circle to read what it does.
+- A **bright dot** travels along the lines every time something **really happens**: a DM arrives, a rule or the AI answers, a chat is handed to you, or the numbers are read. Yellow means held back or handed to you, red means Instagram refused the send.
+- **Live thinking** (below the map) lists each event in three lines: **SAW** (what came in), **THOUGHT** (why: which rule matched, or what the AI decided) and **DID** (what was sent), with the time the AI took. The map refreshes every 3 seconds while the tab is open.
+- **Try a message** runs a pretend message through the same brain. You see the light travel and the reply it would send. **Nothing is sent and it is not counted.**
+- The soft glow and slow drifting dots are decoration. Only bright dots and the numbers are real events.
+- Records are kept for the latest ~800 events.
 ## AI (Groq)
 
 The **AI** tab adds two things. Both are optional and need `GROQ_API_KEY` (create a key at [console.groq.com/keys](https://console.groq.com/keys), add it in Vercel, redeploy).

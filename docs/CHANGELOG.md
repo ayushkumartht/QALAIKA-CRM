@@ -2,6 +2,10 @@
 
 Newest first. Dates are all 2026-12-01 (built in one working session).
 
+## Brain: live neural map
+- New **Brain** tab in Instagram Studio: a live flow graph of what the system sees, thinks and does, with pulses for real events, 24-hour counts, a live thinking feed and a safe Try-a-message dry run.
+- Every decision is now recorded in `ig_trace` with its reason.
+
 ## Moved from Netlify to Vercel, and AI
 - Hosting moved to **Vercel**: Express runs as one Vercel Function, database in **Upstash Redis**, photos in **Vercel Blob**, daily **Vercel Cron**. Netlify files removed.
 - **AI (Groq)**: smart DM replies from the live catalogue and brand notes, with "Needs you" hand-off, daily caps and a test box; AI growth report with post ideas and a 7-day plan (also every Monday).
